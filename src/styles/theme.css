@@ -5,27 +5,51 @@
 
 :root {
   color-scheme: dark;
-  --background: oklch(0.145 0.005 275);
-  --foreground: oklch(0.935 0.004 275);
-  --card: oklch(0.195 0.006 275);
+
+  /* Studio Dark Core Surfaces (Linear / DaVinci Resolve Aesthetic) */
+  --background: oklch(0.145 0.005 275);         /* #0B0B0E App Shell / Gutter */
+  --foreground: oklch(0.935 0.004 275);         /* #EAEAEF Primary Ink */
+  --card: oklch(0.195 0.006 275);               /* #151519 Panel Surface */
   --card-foreground: oklch(0.935 0.004 275);
-  --popover: oklch(0.225 0.007 275);
-  --popover-foreground: oklch(0.95 0.004 275);
-  --primary: oklch(0.62 0.19 258);
+  --popover: oklch(0.220 0.007 275);            /* #1C1C22 Floating Popovers */
+  --popover-foreground: oklch(0.955 0.004 275);
+  --surface-recessed: oklch(0.160 0.005 275);   /* #0F0F13 Recessed Wells / Waveform Troughs */
+  --surface-elevated: oklch(0.235 0.007 275);   /* #1F1F26 Hover / Raised Headers */
+
+  /* Interactive Accents */
+  --primary: oklch(0.62 0.19 258);              /* #3B82F6 Electric Studio Blue */
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.245 0.007 275);
+  --secondary: oklch(0.240 0.007 275);          /* #202027 Subtle Controls */
   --secondary-foreground: oklch(0.91 0.004 275);
-  --muted: oklch(0.215 0.006 275);
-  --muted-foreground: oklch(0.65 0.008 275);
-  --accent: oklch(0.275 0.009 275);
-  --accent-foreground: oklch(0.96 0.003 275);
-  --destructive: oklch(0.60 0.21 20);
+  --muted: oklch(0.212 0.006 275);              /* #1A1A20 Muted Containers */
+  --muted-foreground: oklch(0.64 0.008 275);    /* #8E8E9B Secondary Labels */
+  --accent: oklch(0.270 0.009 275);             /* #27272F Hover Fill */
+  --accent-foreground: oklch(0.965 0.003 275);
+  --destructive: oklch(0.62 0.22 18);           /* #F43F5E Rose Alert */
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.275 0.008 275);
-  --input: oklch(0.160 0.005 275);
+
+  /* Crisp 1px Hairline Borders & Focus Rings */
+  --border: oklch(0.275 0.008 275);             /* #26262C 1px Studio Hairline */
+  --border-subtle: oklch(0.230 0.006 275);      /* #1D1D23 Inner Dividers */
+  --input: oklch(0.160 0.005 275);              /* Recessed Input Well */
   --ring: oklch(0.65 0.18 258);
-  --surface-recessed: oklch(0.160 0.005 275);
   --radius: 0.375rem;
+
+  /* Timeline Track & Telemetry Accent Tokens */
+  --track-lead: #2563EB;
+  --track-bg: #6366F1;
+  --track-word: #10B981;
+  --track-parked: #A855F7;
+  --wave-audio: #38BDF8;
+  --wave-vocals: #34D399;
+  --status-warn: #F59E0B;
+  --status-err: #F43F5E;
+  --playhead: #60A5FA;
+  --timecode: #60A5FA;
+
+  /* Typography */
+  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
 @theme inline {
@@ -46,16 +70,98 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-surface-recessed: var(--surface-recessed);
+  --color-surface-elevated: var(--surface-elevated);
+
+  --color-track-lead: var(--track-lead);
+  --color-track-bg: var(--track-bg);
+  --color-track-word: var(--track-word);
+  --color-track-parked: var(--track-parked);
+  --color-wave-audio: var(--wave-audio);
+  --color-wave-vocals: var(--wave-vocals);
+  --color-status-warn: var(--status-warn);
+  --color-status-err: var(--status-err);
+  --color-playhead: var(--playhead);
+  --color-timecode: var(--timecode);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 6px);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    box-sizing: border-box;
   }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.4;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+}
+
+/* Tabular timecode & telemetry typography */
+.font-timecode {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Refined Studio Dark Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: oklch(0.32 0.008 275 / 0.65);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: oklch(0.42 0.010 275 / 0.85);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Subtle diagonal hatch utility for breath gaps / empty audio slots */
+.bg-breath-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.045) 0px,
+    rgba(255, 255, 255, 0.045) 3px,
+    transparent 3px,
+    transparent 7px
+  );
 }

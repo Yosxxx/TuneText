@@ -1,0 +1,559 @@
+import { useEffect, useState } from 'react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { save as saveDialog } from '@tauri-apps/plugin-dialog'
+import {
+  CheckCircle2,
+  CircleDot,
+  Cpu,
+  Download,
+  FolderArchive,
+  FolderPlus,
+  Home,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Minus,
+  RotateCcw,
+  Save,
+  Sparkles,
+  X,
+  Zap,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
+import { isTauriRuntime, tauriApi } from '@/lib/tauri'
+import { useUiStore, type LayoutPreset } from '@/store/uiStore'
+import type { ExportFormat } from '@/types/lyrics'
+import type { SequencePreset } from '@/types/project'
+
+const LAYOUT_PRESETS: Array<{ id: LayoutPreset; label: string }> = [
+  { id: 'sync', label: 'Sync' },
+  { id: 'timeline', label: 'Timeline' },
+  { id: 'review', label: 'Review' },
+]
+
+const EXPORT_ITEMS: Array<{ format: ExportFormat; label: string; ext: string }> = [
+  { format: 'yaml', label: 'LyricsFile YAML (Extended)', ext: 'lyricsfile.yaml' },
+  { format: 'yaml_strict', label: 'LyricsFile YAML (Strict LRCLIB v1.0)', ext: 'lyricsfile.yaml' },
+  { format: 'lrc', label: 'Standard LRC (.lrc)', ext: 'lrc' },
+  { format: 'elrc', label: 'Enhanced Word LRC (.elrc)', ext: 'elrc' },
+  { format: 'ass', label: 'Styled Karaoke ASS (.ass)', ext: 'ass' },
+  { format: 'srt', label: 'SubRip Subtitles (.srt)', ext: 'srt' },
+  { format: 'vtt', label: 'WebVTT Subtitles (.vtt)', ext: 'vtt' },
+  { format: 'txt', label: 'Plain Lyrics (.txt)', ext: 'txt' },
+]
+
+export function Titlebar() {
+  const view = useUiStore((s) => s.view)
+  const activeBundle = useUiStore((s) => s.activeBundle)
+  const dirty = useUiStore((s) => s.dirty)
+  const saveLabel = useUiStore((s) => s.saveLabel)
+  const layoutPreset = useUiStore((s) => s.layoutPreset)
+  const engineStatus = useUiStore((s) => s.engineStatus)
+  const snap = useUiStore((s) => s.snap)
+  const follow = useUiStore((s) => s.follow)
+  const karaokePreview = useUiStore((s) => s.karaokePreview)
+
+  const closeProject = useUiStore((s) => s.closeProject)
+  const saveActiveProject = useUiStore((s) => s.saveActiveProject)
+  const applyLayoutPreset = useUiStore((s) => s.applyLayoutPreset)
+  const resetLayout = useUiStore((s) => s.resetLayout)
+  const toggleSnap = useUiStore((s) => s.toggleSnap)
+  const toggleFollow = useUiStore((s) => s.toggleFollow)
+  const toggleKaraokePreview = useUiStore((s) => s.toggleKaraokePreview)
+  const updateSequence = useUiStore((s) => s.updateSequence)
+  const setNewProjectOpen = useUiStore((s) => s.setNewProjectOpen)
+  const setLegacyImportOpen = useUiStore((s) => s.setLegacyImportOpen)
+
+  const [isMaximized, setIsMaximized] = useState(false)
+  const tauri = isTauriRuntime()
+
+  useEffect(() => {
+    if (!tauri) return
+    const win = getCurrentWindow()
+    let unlisten: (() => void) | undefined
+    win.isMaximized().then(setIsMaximized).catch(() => {})
+    win
+      .onResized(() => {
+        win.isMaximized().then(setIsMaximized).catch(() => {})
+      })
+      .then((fn) => {
+        unlisten = fn
+      })
+      .catch(() => {})
+    return () => {
+      unlisten?.()
+    }
+  }, [tauri])
+
+  const handleMinimize = () => {
+    if (!tauri) return
+    void getCurrentWindow().minimize()
+  }
+
+  const handleToggleMaximize = () => {
+    if (!tauri) return
+    void getCurrentWindow().toggleMaximize()
+  }
+
+  const handleClose = () => {
+    if (!tauri) return
+    void getCurrentWindow().close()
+  }
+
+  const handleExport = async (format: ExportFormat, ext: string) => {
+    if (!activeBundle) {
+      toast.info('Open a project to export lyrics.')
+      return
+    }
+    if (!tauri) {
+      toast.info(`Export ${ext} requires the native Tauri runtime.`)
+      return
+    }
+    try {
+      const safeName = (activeBundle.project.meta.title || activeBundle.project.name || 'lyrics')
+        .replace(/[<>:"/\\|?*]+/g, '_')
+        .trim()
+      const filePath = await saveDialog({
+        defaultPath: `${safeName}.${ext}`,
+        filters: [{ name: ext.toUpperCase(), extensions: [ext.split('.').pop() ?? 'txt'] }],
+      })
+      if (!filePath) return
+      await tauriApi.exportLyricsText(activeBundle.project.id, format, filePath)
+      toast.success(`Exported ${ext}`)
+    } catch (err) {
+      toast.error(`Export failed: ${String(err)}`)
+    }
+  }
+
+  const handleSequencePreset = (preset: SequencePreset) => {
+    if (!activeBundle) return
+    const dims: Record<SequencePreset, { width: number | null; height: number | null }> = {
+      match: { width: null, height: null },
+      '16:9': { width: 1920, height: 1080 },
+      '9:16': { width: 1080, height: 1920 },
+      '1:1': { width: 1080, height: 1080 },
+      '4:5': { width: 1080, height: 1350 },
+      custom: {
+        width: activeBundle.project.sequence.width ?? 1920,
+        height: activeBundle.project.sequence.height ?? 1080,
+      },
+    }
+    updateSequence({ preset, ...dims[preset] })
+    toast.success(`Sequence framing set to ${preset}`)
+  }
+
+  const enginePillText = (() => {
+    if (engineStatus.state === 'warm') {
+      const gb = engineStatus.vram_mb ? ` ${(engineStatus.vram_mb / 1024).toFixed(1)} GB` : ''
+      return `GPU Warm${gb}`
+    }
+    if (engineStatus.state === 'loading' || engineStatus.state === 'busy') {
+      return 'AI Busy…'
+    }
+    if (engineStatus.state === 'error') {
+      return 'AI Error'
+    }
+    return 'AI Idle'
+  })()
+
+  const menuTriggerClass =
+    'inline-flex h-6 items-center rounded px-2 text-[11px] font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/70 hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground'
+
+  return (
+    <header
+      data-tauri-drag-region
+      className="flex h-9 w-full shrink-0 items-center justify-between border-b border-border bg-background pr-0 pl-2.5 select-none"
+    >
+      {/* Left: Brand Mark + Compact Studio Menubar */}
+      <div className="flex min-w-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            if (view === 'workspace') closeProject()
+          }}
+          className="group mr-1 flex items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-accent/50"
+          title={view === 'workspace' ? 'Return to Home Screen' : 'TuneText Studio'}
+        >
+          <span className="flex size-4 items-center justify-center rounded-[4px] bg-gradient-to-br from-track-lead via-playhead to-track-word shadow-[0_0_8px_rgba(59,130,246,0.35)]">
+            <svg viewBox="0 0 16 16" className="size-3 text-white" fill="none">
+              <path
+                d="M2.5 10.5V5.5M5.25 12.5V3.5M8 11V5M10.75 13V3M13.5 9.5V6.5"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
+          <span className="text-[12px] font-semibold tracking-tight text-foreground">
+            TuneText
+          </span>
+        </button>
+
+        {/* Menubar */}
+        <nav className="flex items-center gap-0.5" aria-label="Studio Menu">
+          {/* File */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>File</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuItem
+                onClick={() => {
+                  if (view !== 'home') closeProject()
+                  setNewProjectOpen(true)
+                }}
+              >
+                <FolderPlus />
+                New Project…
+                <DropdownMenuShortcut>Ctrl+N</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  if (view !== 'home') closeProject()
+                  setLegacyImportOpen(true)
+                }}
+              >
+                <FolderArchive />
+                Import Legacy LyricSyncer…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!activeBundle}
+                onClick={() => void saveActiveProject('manual')}
+              >
+                <Save />
+                Save Project
+                <DropdownMenuShortcut>Ctrl+S</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger disabled={!activeBundle}>
+                  <Download />
+                  Export Lyrics
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-60">
+                  {EXPORT_ITEMS.map((item) => (
+                    <DropdownMenuItem
+                      key={item.format}
+                      onClick={() => void handleExport(item.format, item.ext)}
+                    >
+                      {item.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={view === 'home'} onClick={closeProject}>
+                <Home />
+                Close to Home Screen
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Edit */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>Edit</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuItem
+                disabled={!activeBundle}
+                onClick={() => toast.info('Transaction Undo/Redo arrives in Milestone 3.')}
+              >
+                Undo
+                <DropdownMenuShortcut>Ctrl+Z</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!activeBundle}
+                onClick={() => toast.info('Transaction Undo/Redo arrives in Milestone 3.')}
+              >
+                Redo
+                <DropdownMenuShortcut>Ctrl+Y</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem checked={snap} onCheckedChange={toggleSnap}>
+                Magnetic Snapping
+                <DropdownMenuShortcut>S</DropdownMenuShortcut>
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={follow} onCheckedChange={toggleFollow}>
+                Follow Playhead
+              </DropdownMenuCheckboxItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* View */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>View</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuCheckboxItem
+                checked={karaokePreview}
+                onCheckedChange={toggleKaraokePreview}
+              >
+                Karaoke Stage Overlay
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Workspace Presets</DropdownMenuLabel>
+              {LAYOUT_PRESETS.map((preset) => (
+                <DropdownMenuCheckboxItem
+                  key={preset.id}
+                  checked={layoutPreset === preset.id}
+                  disabled={view !== 'workspace'}
+                  onCheckedChange={() => applyLayoutPreset(preset.id)}
+                >
+                  {preset.label} Layout
+                </DropdownMenuCheckboxItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={view !== 'workspace'} onClick={resetLayout}>
+                <RotateCcw />
+                Reset Dock Layout
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Sequence */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>Sequence</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuLabel>Stage Aspect Preset</DropdownMenuLabel>
+              {(['match', '16:9', '9:16', '1:1', '4:5'] as SequencePreset[]).map((preset) => (
+                <DropdownMenuCheckboxItem
+                  key={preset}
+                  disabled={!activeBundle}
+                  checked={activeBundle?.project.sequence.preset === preset}
+                  onCheckedChange={() => handleSequencePreset(preset)}
+                >
+                  {preset === 'match' ? 'Match Source' : preset}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Window */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>Window</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuItem
+                disabled={view !== 'workspace'}
+                onClick={() => applyLayoutPreset('sync')}
+              >
+                <LayoutGrid />
+                Sync Preset (Default)
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={view !== 'workspace'}
+                onClick={() => applyLayoutPreset('timeline')}
+              >
+                <LayoutGrid />
+                Timeline Focus Preset
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={view !== 'workspace'}
+                onClick={() => applyLayoutPreset('review')}
+              >
+                <LayoutGrid />
+                Review &amp; Stage Preset
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={view !== 'workspace'} onClick={resetLayout}>
+                <RotateCcw />
+                Restore Default Panels
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Help */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>Help</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-52">
+              <DropdownMenuItem
+                onClick={() =>
+                  toast.info(
+                    'Tools: V Select · A Forward · B Ripple · C Razor · H Hand · S Snap · Space Play',
+                  )
+                }
+              >
+                Keyboard Shortcuts
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() =>
+                  toast.info('TuneText Studio v0.1.0 — Tauri v2 + React 19 + Dockview')
+                }
+              >
+                About TuneText
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </nav>
+      </div>
+
+      {/* Center: Active Project Pill + Save State (drag-region around it) */}
+      <div
+        data-tauri-drag-region
+        className="flex min-w-0 flex-1 items-center justify-center gap-2 px-3"
+      >
+        {view === 'workspace' && activeBundle ? (
+          <div className="flex max-w-full items-center gap-2 rounded-md border border-border bg-surface-recessed px-2.5 py-0.5">
+            <span className="truncate text-[11px] font-medium text-foreground">
+              {activeBundle.project.meta.title || activeBundle.project.name}
+            </span>
+            {activeBundle.project.meta.artist && (
+              <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                — {activeBundle.project.meta.artist}
+              </span>
+            )}
+            <span className="h-3 w-px bg-border" />
+            <button
+              type="button"
+              onClick={() => void saveActiveProject('manual')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors',
+                dirty
+                  ? 'bg-status-warn/15 text-status-warn hover:bg-status-warn/25'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
+              title="Click to save project (Ctrl+S)"
+            >
+              {dirty ? (
+                <CircleDot className="size-2.5" />
+              ) : (
+                <CheckCircle2 className="size-2.5 text-track-word" />
+              )}
+              {saveLabel}
+            </button>
+          </div>
+        ) : (
+          <span
+            data-tauri-drag-region
+            className="text-[11px] font-medium tracking-wide text-muted-foreground/70"
+          >
+            Lyric Synchronization &amp; Karaoke Studio
+          </span>
+        )}
+      </div>
+
+      {/* Right: Layout Preset Switcher + Engine VRAM/NVENC Pill + Native Window Controls */}
+      <div className="flex shrink-0 items-center gap-2">
+        {view === 'workspace' && (
+          <div
+            className="hidden items-center rounded-md border border-border bg-surface-recessed p-0.5 md:flex"
+            role="group"
+            aria-label="Workspace Layout Preset"
+          >
+            {LAYOUT_PRESETS.map((preset) => {
+              const active = layoutPreset === preset.id
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyLayoutPreset(preset.id)}
+                  className={cn(
+                    'rounded-[4px] px-2 py-0.5 text-[10px] font-medium transition-colors',
+                    active
+                      ? 'bg-secondary text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {preset.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {/* GPU / AI Engine Status Pill */}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <div className="hidden items-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2 py-0.5 text-[10px] font-medium text-muted-foreground lg:flex" />
+            }
+          >
+            <span
+              className={cn(
+                'size-1.5 rounded-full',
+                engineStatus.state === 'warm'
+                  ? 'bg-track-word shadow-[0_0_6px_var(--track-word)]'
+                  : engineStatus.state === 'busy' || engineStatus.state === 'loading'
+                    ? 'animate-pulse bg-playhead'
+                    : engineStatus.state === 'error'
+                      ? 'bg-status-err'
+                      : 'bg-muted-foreground/60',
+              )}
+            />
+            <span className="text-foreground/85">{enginePillText}</span>
+            {engineStatus.nvenc_available && (
+              <>
+                <span className="h-2.5 w-px bg-border" />
+                <span className="inline-flex items-center gap-0.5 text-track-word">
+                  <Zap className="size-2.5" />
+                  NVENC
+                </span>
+              </>
+            )}
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            <div className="flex items-center gap-2">
+              <Cpu className="size-3 text-playhead" />
+              <span>
+                Device: {engineStatus.device || 'CPU'} · Model:{' '}
+                {engineStatus.model || 'large-v3-turbo'}
+              </span>
+              {engineStatus.nvenc_available && (
+                <span className="inline-flex items-center gap-0.5 text-track-word">
+                  <Sparkles className="size-3" />
+                  h264_nvenc ready
+                </span>
+              )}
+            </div>
+          </TooltipContent>
+        </Tooltip>
+
+        {/* Native Window Controls (Minimize / Maximize / Close) */}
+        <div className="ml-1 flex h-9 items-stretch border-l border-border/60">
+          <button
+            type="button"
+            onClick={handleMinimize}
+            disabled={!tauri}
+            aria-label="Minimize window"
+            className="inline-flex w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-35"
+          >
+            <Minus className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleMaximize}
+            disabled={!tauri}
+            aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
+            className="inline-flex w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-35"
+          >
+            {isMaximized ? (
+              <Minimize2 className="size-3" />
+            ) : (
+              <Maximize2 className="size-3" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handleClose}
+            disabled={!tauri}
+            aria-label="Close window"
+            className="inline-flex w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-status-err hover:text-white disabled:opacity-35"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      </div>
+    </header>
+  )
+}
