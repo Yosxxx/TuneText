@@ -2,20 +2,28 @@ import { useEffect, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { save as saveDialog } from '@tauri-apps/plugin-dialog'
 import {
+  AlertTriangle,
   CheckCircle2,
   CircleDot,
+  Clock,
+  Command,
   Cpu,
   Download,
   FolderArchive,
   FolderPlus,
+  History,
   Home,
+  Keyboard,
   LayoutGrid,
+  Link2,
   Maximize2,
   Minimize2,
   Minus,
+  Redo2,
   RotateCcw,
   Save,
   Sparkles,
+  Undo2,
   X,
   Zap,
 } from 'lucide-react'
@@ -34,8 +42,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
+import { cn } from '@/lib/utils'
+import { useEditorStore } from '@/store/editorStore'
+import { useJobsStore } from '@/store/jobsStore'
+import { useProjectStore } from '@/store/projectStore'
 import { useUiStore, type LayoutPreset } from '@/store/uiStore'
 import type { ExportFormat } from '@/types/lyrics'
 import type { SequencePreset } from '@/types/project'
@@ -59,25 +70,39 @@ const EXPORT_ITEMS: Array<{ format: ExportFormat; label: string; ext: string }> 
 
 export function Titlebar() {
   const view = useUiStore((s) => s.view)
-  const activeBundle = useUiStore((s) => s.activeBundle)
-  const dirty = useUiStore((s) => s.dirty)
-  const saveLabel = useUiStore((s) => s.saveLabel)
   const layoutPreset = useUiStore((s) => s.layoutPreset)
-  const engineStatus = useUiStore((s) => s.engineStatus)
   const snap = useUiStore((s) => s.snap)
   const follow = useUiStore((s) => s.follow)
   const karaokePreview = useUiStore((s) => s.karaokePreview)
 
-  const closeProject = useUiStore((s) => s.closeProject)
-  const saveActiveProject = useUiStore((s) => s.saveActiveProject)
   const applyLayoutPreset = useUiStore((s) => s.applyLayoutPreset)
   const resetLayout = useUiStore((s) => s.resetLayout)
   const toggleSnap = useUiStore((s) => s.toggleSnap)
   const toggleFollow = useUiStore((s) => s.toggleFollow)
   const toggleKaraokePreview = useUiStore((s) => s.toggleKaraokePreview)
-  const updateSequence = useUiStore((s) => s.updateSequence)
   const setNewProjectOpen = useUiStore((s) => s.setNewProjectOpen)
   const setLegacyImportOpen = useUiStore((s) => s.setLegacyImportOpen)
+  const setAudioDelayOpen = useUiStore((s) => s.setAudioDelayOpen)
+  const setSaveHistoryOpen = useUiStore((s) => s.setSaveHistoryOpen)
+  const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen)
+  const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen)
+
+  const activeBundle = useProjectStore((s) => s.activeBundle)
+  const saveLabel = useProjectStore((s) => s.saveLabel)
+  const closeProject = useProjectStore((s) => s.closeProject)
+  const saveActiveProject = useProjectStore((s) => s.saveActiveProject)
+  const updateSequence = useProjectStore((s) => s.updateSequence)
+
+  const dirty = useEditorStore((s) => s.dirty)
+  const canUndo = useEditorStore((s) => s.canUndo())
+  const canRedo = useEditorStore((s) => s.canRedo())
+  const undo = useEditorStore((s) => s.undo)
+  const redo = useEditorStore((s) => s.redo)
+  const issueCount = useEditorStore((s) => s.issues.length)
+  const jumpToIssue = useEditorStore((s) => s.jumpToIssue)
+
+  const engineStatus = useJobsStore((s) => s.engineStatus)
 
   const [isMaximized, setIsMaximized] = useState(false)
   const tauri = isTauriRuntime()
@@ -113,6 +138,13 @@ export function Titlebar() {
   const handleClose = () => {
     if (!tauri) return
     void getCurrentWindow().close()
+  }
+
+  const handleCloseToHome = async () => {
+    if (useEditorStore.getState().dirty && useProjectStore.getState().activeProject) {
+      await saveActiveProject('switch')
+    }
+    closeProject()
   }
 
   const handleExport = async (format: ExportFormat, ext: string) => {
@@ -184,7 +216,7 @@ export function Titlebar() {
         <button
           type="button"
           onClick={() => {
-            if (view === 'workspace') closeProject()
+            if (view === 'workspace') void handleCloseToHome()
           }}
           className="group mr-1 flex items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-accent/50"
           title={view === 'workspace' ? 'Return to Home Screen' : 'TuneText Studio'}
@@ -209,11 +241,13 @@ export function Titlebar() {
           {/* File */}
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>File</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuContent align="start" className="w-60">
               <DropdownMenuItem
                 onClick={() => {
-                  if (view !== 'home') closeProject()
-                  setNewProjectOpen(true)
+                  void (async () => {
+                    if (view !== 'home') await handleCloseToHome()
+                    setNewProjectOpen(true)
+                  })()
                 }}
               >
                 <FolderPlus />
@@ -222,8 +256,10 @@ export function Titlebar() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
-                  if (view !== 'home') closeProject()
-                  setLegacyImportOpen(true)
+                  void (async () => {
+                    if (view !== 'home') await handleCloseToHome()
+                    setLegacyImportOpen(true)
+                  })()
                 }}
               >
                 <FolderArchive />
@@ -237,6 +273,20 @@ export function Titlebar() {
                 <Save />
                 Save Project
                 <DropdownMenuShortcut>Ctrl+S</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!activeBundle}
+                onClick={() => setSaveHistoryOpen(true)}
+              >
+                <History />
+                Save History &amp; Snapshots…
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!activeBundle}
+                onClick={() => setRelinkMediaOpen(true)}
+              >
+                <Link2 />
+                Relink Source Media…
               </DropdownMenuItem>
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={!activeBundle}>
@@ -255,7 +305,10 @@ export function Titlebar() {
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
               <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={view === 'home'} onClick={closeProject}>
+              <DropdownMenuItem
+                disabled={view === 'home'}
+                onClick={() => void handleCloseToHome()}
+              >
                 <Home />
                 Close to Home Screen
               </DropdownMenuItem>
@@ -265,20 +318,39 @@ export function Titlebar() {
           {/* Edit */}
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>Edit</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
+            <DropdownMenuContent align="start" className="w-56">
               <DropdownMenuItem
-                disabled={!activeBundle}
-                onClick={() => toast.info('Transaction Undo/Redo arrives in Milestone 3.')}
+                disabled={!activeBundle || !canUndo}
+                onClick={() => undo()}
               >
+                <Undo2 />
                 Undo
                 <DropdownMenuShortcut>Ctrl+Z</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!activeBundle}
-                onClick={() => toast.info('Transaction Undo/Redo arrives in Milestone 3.')}
+                disabled={!activeBundle || !canRedo}
+                onClick={() => redo()}
               >
+                <Redo2 />
                 Redo
-                <DropdownMenuShortcut>Ctrl+Y</DropdownMenuShortcut>
+                <DropdownMenuShortcut>Ctrl+Shift+Z</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!activeBundle || issueCount === 0}
+                onClick={() => jumpToIssue(1)}
+              >
+                <AlertTriangle />
+                Next Timing Issue
+                <DropdownMenuShortcut>N</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!activeBundle || issueCount === 0}
+                onClick={() => jumpToIssue(-1)}
+              >
+                <AlertTriangle />
+                Previous Timing Issue
+                <DropdownMenuShortcut>Shift+N</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuCheckboxItem checked={snap} onCheckedChange={toggleSnap}>
@@ -287,19 +359,35 @@ export function Titlebar() {
               </DropdownMenuCheckboxItem>
               <DropdownMenuCheckboxItem checked={follow} onCheckedChange={toggleFollow}>
                 Follow Playhead
+                <DropdownMenuShortcut>F</DropdownMenuShortcut>
               </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => setAudioDelayOpen(true)}>
+                <Clock />
+                Audio Delay Calibration…
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
 
           {/* View */}
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>View</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
+            <DropdownMenuContent align="start" className="w-52">
+              <DropdownMenuItem
+                disabled={view !== 'workspace'}
+                onClick={() => setCommandPaletteOpen(true)}
+              >
+                <Command />
+                Command Palette…
+                <DropdownMenuShortcut>Ctrl+K</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuCheckboxItem
                 checked={karaokePreview}
                 onCheckedChange={toggleKaraokePreview}
               >
                 Karaoke Stage Overlay
+                <DropdownMenuShortcut>K</DropdownMenuShortcut>
               </DropdownMenuCheckboxItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Workspace Presets</DropdownMenuLabel>
@@ -376,14 +464,14 @@ export function Titlebar() {
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>Help</DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-52">
-              <DropdownMenuItem
-                onClick={() =>
-                  toast.info(
-                    'Tools: V Select · A Forward · B Ripple · C Razor · H Hand · S Snap · Space Play',
-                  )
-                }
-              >
+              <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>
+                <Keyboard />
                 Keyboard Shortcuts
+                <DropdownMenuShortcut>?</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setAudioDelayOpen(true)}>
+                <Clock />
+                Audio Delay Wizard…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -432,6 +520,20 @@ export function Titlebar() {
               )}
               {saveLabel}
             </button>
+            {issueCount > 0 && (
+              <>
+                <span className="h-3 w-px bg-border" />
+                <button
+                  type="button"
+                  onClick={() => jumpToIssue(1)}
+                  className="inline-flex items-center gap-1 rounded bg-status-warn/15 px-1.5 py-0.5 text-[10px] font-medium text-status-warn transition-colors hover:bg-status-warn/25"
+                  title="Jump to next timing issue (N)"
+                >
+                  <AlertTriangle className="size-2.5" />
+                  {issueCount}
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <span
@@ -443,33 +545,48 @@ export function Titlebar() {
         )}
       </div>
 
-      {/* Right: Layout Preset Switcher + Engine VRAM/NVENC Pill + Native Window Controls */}
+      {/* Right: Command Palette Trigger + Layout Preset Switcher + Engine VRAM/NVENC Pill + Native Window Controls */}
       <div className="flex shrink-0 items-center gap-2">
         {view === 'workspace' && (
-          <div
-            className="hidden items-center rounded-md border border-border bg-surface-recessed p-0.5 md:flex"
-            role="group"
-            aria-label="Workspace Layout Preset"
-          >
-            {LAYOUT_PRESETS.map((preset) => {
-              const active = layoutPreset === preset.id
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => applyLayoutPreset(preset.id)}
-                  className={cn(
-                    'rounded-[4px] px-2 py-0.5 text-[10px] font-medium transition-colors',
-                    active
-                      ? 'bg-secondary text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {preset.label}
-                </button>
-              )
-            })}
-          </div>
+          <>
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="hidden items-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex"
+              title="Open Command Palette (Ctrl+K)"
+            >
+              <Command className="size-2.5 text-playhead" />
+              <span>Commands</span>
+              <kbd className="font-timecode rounded border border-border bg-card px-1 text-[9px]">
+                Ctrl+K
+              </kbd>
+            </button>
+
+            <div
+              className="hidden items-center rounded-md border border-border bg-surface-recessed p-0.5 md:flex"
+              role="group"
+              aria-label="Workspace Layout Preset"
+            >
+              {LAYOUT_PRESETS.map((preset) => {
+                const active = layoutPreset === preset.id
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyLayoutPreset(preset.id)}
+                    className={cn(
+                      'rounded-[4px] px-2 py-0.5 text-[10px] font-medium transition-colors',
+                      active
+                        ? 'bg-secondary text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                )
+              })}
+            </div>
+          </>
         )}
 
         {/* GPU / AI Engine Status Pill */}

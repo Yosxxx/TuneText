@@ -1,50 +1,118 @@
-import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, MapPin, PinOff, Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { soundEngine } from '@/engine/audio/soundEngine'
+import {
+  getWordEffectiveEnd,
+  parkWord,
+  reorderWordInLine,
+  unparkWordAt,
+} from '@/lib/editOps'
 import { fmtTimeMs } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useEditorStore } from '@/store/editorStore'
+import { usePlaybackStore } from '@/store/playbackStore'
 import { useUiStore } from '@/store/uiStore'
+import type { Line } from '@/types/lyrics'
 
-type WordFilter = 'all' | 'parked' | 'issues' | 'breath'
+type WordFilter = 'all' | 'parked' | 'active' | 'selected' | 'issues' | 'breath'
 
 const FILTERS: Array<{ id: WordFilter; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'parked', label: 'Parked' },
+  { id: 'active', label: 'Active line' },
+  { id: 'selected', label: 'Selected' },
   { id: 'issues', label: 'Issues' },
-  { id: 'breath', label: 'Breath Gaps' },
+  { id: 'breath', label: 'Breath' },
 ]
 
+function findPlayingLineIdx(lines: Line[], ms: number): number | null {
+  for (let i = 0; i < lines.length; i++) {
+    if (ms >= lines[i].start_ms && ms <= lines[i].end_ms) {
+      return i
+    }
+  }
+  return null
+}
+
 export function WordBankPanel() {
-  const activeBundle = useUiStore((s) => s.activeBundle)
-  const selectedLineIdx = useUiStore((s) => s.selectedLineIdx)
-  const selectedWordIdx = useUiStore((s) => s.selectedWordIdx)
-  const selectWord = useUiStore((s) => s.selectWord)
-  const setCurrentMs = useUiStore((s) => s.setCurrentMs)
+  const doc = useEditorStore((s) => s.doc)
+  const issues = useEditorStore((s) => s.issues)
+  const selectedLineIdx = useEditorStore((s) => s.selectedLineIdx)
+  const selectedWordIdx = useEditorStore((s) => s.selectedWordIdx)
+  const selectWord = useEditorStore((s) => s.selectWord)
+  const mutateDoc = useEditorStore((s) => s.mutateDoc)
+
+  const seekTo = usePlaybackStore((s) => s.seekTo)
+  const openContextMenu = useUiStore((s) => s.openContextMenu)
 
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<WordFilter>('all')
 
-  const lines = activeBundle?.doc?.lines ?? []
+  const lines = doc?.lines ?? []
+
+  const [activeLineIdx, setActiveLineIdx] = useState<number | null>(() =>
+    findPlayingLineIdx(lines, usePlaybackStore.getState().getClockMs()),
+  )
+  const linesRef = useRef(lines)
+  linesRef.current = lines
+  const activeLineRef = useRef(activeLineIdx)
+  activeLineRef.current = activeLineIdx
+
+  const syncActiveLine = useCallback((ms: number) => {
+    const next = findPlayingLineIdx(linesRef.current, ms)
+    if (next !== activeLineRef.current) {
+      activeLineRef.current = next
+      setActiveLineIdx(next)
+    }
+  }, [])
+
+  useEffect(() => {
+    syncActiveLine(usePlaybackStore.getState().getClockMs())
+    return usePlaybackStore.getState().subscribeClock(syncActiveLine)
+  }, [syncActiveLine])
+
+  useEffect(() => {
+    syncActiveLine(usePlaybackStore.getState().getClockMs())
+  }, [lines, syncActiveLine])
+
+  const issueKeys = useMemo(() => {
+    const set = new Set<string>()
+    for (const iss of issues) {
+      if (iss.wordIdx != null) {
+        set.add(`${iss.lineIdx}:${iss.wordIdx}`)
+      }
+    }
+    return set
+  }, [issues])
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase()
     return lines
       .map((line, li) => {
+        if (filter === 'active' && li !== activeLineIdx) {
+          return { li, line, words: [] }
+        }
+        if (filter === 'selected' && li !== selectedLineIdx) {
+          return { li, line, words: [] }
+        }
+
         const words = line.words ?? []
         const matched = words
           .map((word, wi) => {
             const nextPlaced = words.slice(wi + 1).find((nw) => !nw._parked)
             const nextBound = nextPlaced?.start_ms ?? line.end_ms
-            const effectiveEnd = word.end_ms ?? nextBound
+            const effectiveEnd = getWordEffectiveEnd(line, wi)
             const dur = effectiveEnd - word.start_ms
             const hasBreathGap =
               word.end_ms != null && !word._parked && word.end_ms < nextBound - 15
             const hasIssue =
+              issueKeys.has(`${li}:${wi}`) ||
               Boolean(word._parked) ||
               dur < 60 ||
               (word.end_ms == null && dur > 2500)
-            return { word, wi, dur, hasBreathGap, hasIssue }
+            return { word, wi, effectiveEnd, hasBreathGap, hasIssue, totalWords: words.length }
           })
           .filter((entry) => {
             if (q && !entry.word.text.toLowerCase().includes(q)) return false
@@ -56,9 +124,46 @@ export function WordBankPanel() {
         return { li, line, words: matched }
       })
       .filter((g) => g.words.length > 0)
-  }, [lines, query, filter])
+  }, [lines, query, filter, activeLineIdx, selectedLineIdx, issueKeys])
 
   const totalShown = grouped.reduce((acc, g) => acc + g.words.length, 0)
+
+  const handleReorder = (li: number, fromWi: number, toWi: number) => {
+    mutateDoc((d) => reorderWordInLine(d, li, fromWi, toWi), {
+      label: 'Reorder word',
+      selection: {
+        selectedLineIdx: li,
+        selectedWordIdx: toWi,
+        rangeAnchorIdx: li,
+        rangeEndIdx: null,
+      },
+    })
+  }
+
+  const handleTogglePark = (li: number, wi: number, isParked: boolean) => {
+    if (isParked) {
+      const targetMs = usePlaybackStore.getState().getClockMs()
+      mutateDoc((d) => unparkWordAt(d, li, wi, targetMs), {
+        label: 'Unpark word at playhead',
+        selection: {
+          selectedLineIdx: li,
+          selectedWordIdx: wi,
+          rangeAnchorIdx: li,
+          rangeEndIdx: null,
+        },
+      })
+    } else {
+      mutateDoc((d) => parkWord(d, li, wi), {
+        label: 'Park word',
+        selection: {
+          selectedLineIdx: li,
+          selectedWordIdx: wi,
+          rangeAnchorIdx: li,
+          rangeEndIdx: null,
+        },
+      })
+    }
+  }
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-card">
@@ -108,27 +213,43 @@ export function WordBankPanel() {
                 <div className="flex items-center justify-between text-[10px] text-muted-foreground">
                   <span className="font-timecode">
                     Line {String(li + 1).padStart(2, '0')}
-                    {line.role === 'bg' ? ' · bg' : ''}
+                    {line.role === 'bg' ? ' · BG' : ''}
                   </span>
                   <span className="font-timecode">{fmtTimeMs(line.start_ms)}</span>
                 </div>
 
                 <div className="flex flex-wrap gap-1">
-                  {words.map(({ word, wi, hasBreathGap, hasIssue }) => {
+                  {words.map(({ word, wi, effectiveEnd, hasBreathGap, hasIssue, totalWords }) => {
                     const isSel = selectedLineIdx === li && selectedWordIdx === wi
+                    const isParked = Boolean(word._parked)
                     return (
-                      <button
+                      <div
                         key={`${li}-${wi}`}
-                        type="button"
-                        onClick={() => {
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            'application/x-tunetext-word',
+                            JSON.stringify({ lineIdx: li, wordIdx: wi }),
+                          )
+                          e.dataTransfer.effectAllowed = 'move'
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
                           selectWord(li, wi)
-                          setCurrentMs(word.start_ms)
+                          openContextMenu({
+                            kind: 'word',
+                            x: e.clientX,
+                            y: e.clientY,
+                            lineIdx: li,
+                            wordIdx: wi,
+                            timeMs: word.start_ms,
+                          })
                         }}
                         className={cn(
-                          'inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] transition-colors',
+                          'group inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition-colors',
                           isSel
                             ? 'border-track-word bg-track-word/25 text-white'
-                            : word._parked
+                            : isParked
                               ? 'border-track-parked/45 bg-track-parked/15 text-track-parked'
                               : hasIssue
                                 ? 'border-status-warn/45 bg-status-warn/10 text-foreground'
@@ -137,11 +258,86 @@ export function WordBankPanel() {
                                   : 'border-border bg-surface-recessed text-foreground/90 hover:border-border/90 hover:bg-accent/60',
                         )}
                       >
-                        <span className="font-medium">{word.text.trim() || '␣'}</span>
-                        <span className="font-timecode text-[9.5px] text-muted-foreground">
-                          {fmtTimeMs(word.start_ms)}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            selectWord(li, wi)
+                            if (!isParked) {
+                              seekTo(word.start_ms)
+                            }
+                          }}
+                          onDoubleClick={() => {
+                            if (!isParked) {
+                              soundEngine.auditionSpan(
+                                word.start_ms,
+                                Math.max(word.start_ms + 80, effectiveEnd),
+                              )
+                            }
+                          }}
+                          title="Click to select & seek · Double-click to audition · Drag onto Timeline"
+                          className="inline-flex cursor-grab items-center gap-1.5 active:cursor-grabbing"
+                        >
+                          <span className={cn('font-medium', isParked && 'line-through')}>
+                            {word.text.trim() || '␣'}
+                          </span>
+                          <span className="font-timecode text-[9.5px] text-muted-foreground">
+                            {isParked ? 'parked' : fmtTimeMs(word.start_ms)}
+                          </span>
+                        </button>
+
+                        {/* Inline Reorder & Park/Unpark Actions */}
+                        <span
+                          className={cn(
+                            'ml-0.5 items-center gap-0.5 border-l border-border/70 pl-1',
+                            isSel ? 'inline-flex' : 'hidden group-hover:inline-flex',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            disabled={wi <= 0}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleReorder(li, wi, wi - 1)
+                            }}
+                            title="Move word earlier in line"
+                            className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-30"
+                          >
+                            <ArrowLeft className="size-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={wi >= totalWords - 1}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleReorder(li, wi, wi + 1)
+                            }}
+                            title="Move word later in line"
+                            className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-30"
+                          >
+                            <ArrowRight className="size-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleTogglePark(li, wi, isParked)
+                            }}
+                            title={isParked ? 'Unpark word at playhead' : 'Park word'}
+                            className={cn(
+                              'rounded p-0.5 transition-colors hover:bg-secondary',
+                              isParked
+                                ? 'text-track-word hover:text-track-word'
+                                : 'text-track-parked hover:text-track-parked',
+                            )}
+                          >
+                            {isParked ? (
+                              <MapPin className="size-2.5" />
+                            ) : (
+                              <PinOff className="size-2.5" />
+                            )}
+                          </button>
                         </span>
-                      </button>
+                      </div>
                     )
                   })}
                 </div>
@@ -152,7 +348,7 @@ export function WordBankPanel() {
       </ScrollArea>
 
       <div className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[10px] text-muted-foreground">
-        <span>Click chip to select &amp; seek</span>
+        <span>Click seek · Dbl-click audition · Drag to Timeline</span>
         <span className="font-timecode">{totalShown} tokens</span>
       </div>
     </div>

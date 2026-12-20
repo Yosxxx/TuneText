@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Cpu,
@@ -9,6 +9,7 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -27,19 +28,27 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AI_MODELS, fmtDurationShort, fmtFileSize, KARAOKE_FONTS, LANGUAGES } from '@/lib/format'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { useJobsStore } from '@/store/jobsStore'
+import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { LrclibTrack } from '@/types/jobs'
 import type { KaraokePosition, KaraokeSweep } from '@/types/lyrics'
 import type { AudioBgStyle, SequenceFit, SequencePreset } from '@/types/project'
 
 export function ProjectSyncPanel() {
-  const activeBundle = useUiStore((s) => s.activeBundle)
-  const engineStatus = useUiStore((s) => s.engineStatus)
-  const updateMeta = useUiStore((s) => s.updateMeta)
-  const updateSequence = useUiStore((s) => s.updateSequence)
-  const updateKaraokeStyle = useUiStore((s) => s.updateKaraokeStyle)
-  const setEngineStatus = useUiStore((s) => s.setEngineStatus)
-  const openProject = useUiStore((s) => s.openProject)
+  const activeProject = useProjectStore((s) => s.activeProject)
+  const activeBundle = useProjectStore((s) => s.activeBundle)
+  const updateMeta = useProjectStore((s) => s.updateMeta)
+  const updateSequence = useProjectStore((s) => s.updateSequence)
+  const updateKaraokeStyle = useProjectStore((s) => s.updateKaraokeStyle)
+  const importLyricsText = useProjectStore((s) => s.importLyricsText)
+
+  const engineStatus = useJobsStore((s) => s.engineStatus)
+  const jobs = useJobsStore((s) => s.jobs)
+  const setEngineStatus = useJobsStore((s) => s.setEngineStatus)
+  const cancelJob = useJobsStore((s) => s.cancelJob)
+
+  const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
 
   const [model, setModel] = useState<string>(engineStatus.model || 'large-v3-turbo')
   const [device, setDevice] = useState<'cuda' | 'cpu'>('cuda')
@@ -47,7 +56,15 @@ export function ProjectSyncPanel() {
   const [searchingLrclib, setSearchingLrclib] = useState(false)
   const [lrclibResults, setLrclibResults] = useState<LrclibTrack[]>([])
 
-  const project = activeBundle?.project
+  const project = activeProject ?? activeBundle?.project ?? null
+
+  const activeJobs = useMemo(() => {
+    if (!project) return []
+    return Object.values(jobs).filter(
+      (j) => j.project_id === project.id && j.status === 'running',
+    )
+  }, [jobs, project])
+
   if (!project) {
     return (
       <div className="flex h-full items-center justify-center bg-card text-xs text-muted-foreground">
@@ -83,14 +100,8 @@ export function ProjectSyncPanel() {
   const handleImportLrclibTrack = async (track: LrclibTrack, kind: 'lrc' | 'txt') => {
     const text = kind === 'lrc' ? track.syncedLyrics : track.plainLyrics
     if (!text) return
-    try {
-      await tauriApi.importLyricsText(project.id, kind, text)
-      await openProject(project.id)
-      toast.success(`Imported ${kind.toUpperCase()} lyrics from LRCLIB`)
-      setLrclibResults([])
-    } catch (err) {
-      toast.error(`Failed to import lyrics: ${String(err)}`)
-    }
+    await importLyricsText(kind, text)
+    setLrclibResults([])
   }
 
   return (
@@ -145,6 +156,38 @@ export function ProjectSyncPanel() {
                 </Button>
               </div>
             </div>
+
+            {/* Active Background Jobs */}
+            {activeJobs.length > 0 && (
+              <div className="flex flex-col gap-1.5 rounded-md border border-border bg-surface-recessed p-2.5">
+                {activeJobs.map((job) => (
+                  <div key={job.id} className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="truncate font-medium text-foreground">{job.step}</span>
+                      <div className="flex items-center gap-1">
+                        <span className="font-timecode text-[10px] text-playhead">
+                          {Math.round(job.progress * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void cancelJob(job.id)}
+                          title="Cancel job"
+                          className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full bg-playhead transition-all"
+                        style={{ width: `${Math.max(4, Math.min(100, job.progress * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Model / Language / Device */}
             <div className="flex flex-col gap-2">
@@ -321,7 +364,7 @@ export function ProjectSyncPanel() {
           <div className="flex flex-col gap-3 p-3">
             {/* Media Source Summary */}
             <div className="flex flex-col gap-1.5 rounded-md border border-border bg-surface-recessed p-2.5 text-[11px]">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 font-medium text-foreground">
                   {project.media?.mode === 'linked' ? (
                     <Link2 className="size-3 text-track-word" />
@@ -331,10 +374,19 @@ export function ProjectSyncPanel() {
                   {project.media ? `${project.media.kind.toUpperCase()} · ${project.media.mode}` : 'No Media Attached'}
                 </span>
                 {project.media?.missing && (
-                  <Badge variant="warning">
-                    <AlertTriangle />
-                    Missing
-                  </Badge>
+                  <div className="flex items-center gap-1">
+                    <Badge variant="warning">
+                      <AlertTriangle />
+                      Missing
+                    </Badge>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setRelinkMediaOpen(true)}
+                    >
+                      Relink
+                    </Button>
+                  </div>
                 )}
               </div>
               {project.media && (
@@ -410,7 +462,7 @@ export function ProjectSyncPanel() {
                     <SelectContent>
                       <SelectItem value="blurred-art">Blurred Album Art</SelectItem>
                       <SelectItem value="dark-card">Dark Studio Card</SelectItem>
-                      <SelectItem value="solid">Solid Black</SelectItem>
+                      <SelectItem value="solid">Solid Charcoal</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

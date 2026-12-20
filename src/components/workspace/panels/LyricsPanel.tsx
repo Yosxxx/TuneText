@@ -1,29 +1,130 @@
-import { useMemo } from 'react'
-import { AlertTriangle, FileUp, Plus, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  FileUp,
+  Pencil,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { addLine, getWordEffectiveEnd } from '@/lib/editOps'
 import { fmtTimeMs } from '@/lib/format'
+import type { TimingIssue } from '@/lib/issues'
+import { retimeLineFromText } from '@/lib/textDiff'
 import { cn } from '@/lib/utils'
+import { useEditorStore } from '@/store/editorStore'
+import { usePlaybackStore } from '@/store/playbackStore'
+import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
+import type { Line } from '@/types/lyrics'
+
+interface PlayingHighlight {
+  lineIdx: number | null
+  bgLineIdx: number | null
+  wordIdx: number | null
+  bgWordIdx: number | null
+}
+
+function findActiveWordInLine(line: Line, ms: number): number | null {
+  const words = line.words ?? []
+  for (let wi = 0; wi < words.length; wi++) {
+    const w = words[wi]
+    if (w._parked) continue
+    const wEnd = getWordEffectiveEnd(line, wi)
+    if (ms >= w.start_ms && ms < wEnd) {
+      return wi
+    }
+  }
+  return null
+}
+
+function computePlayingHighlight(lines: Line[], ms: number): PlayingHighlight {
+  let lineIdx: number | null = null
+  let bgLineIdx: number | null = null
+  let wordIdx: number | null = null
+  let bgWordIdx: number | null = null
+
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]
+    if (ms >= line.start_ms && ms <= line.end_ms) {
+      if (line.role === 'bg') {
+        if (bgLineIdx === null) {
+          bgLineIdx = li
+          bgWordIdx = findActiveWordInLine(line, ms)
+        }
+      } else if (lineIdx === null) {
+        lineIdx = li
+        wordIdx = findActiveWordInLine(line, ms)
+      }
+    }
+  }
+  return { lineIdx, bgLineIdx, wordIdx, bgWordIdx }
+}
 
 export function LyricsPanel() {
-  const activeBundle = useUiStore((s) => s.activeBundle)
-  const currentMs = useUiStore((s) => s.currentMs)
-  const selectedLineIdx = useUiStore((s) => s.selectedLineIdx)
-  const selectedWordIdx = useUiStore((s) => s.selectedWordIdx)
-  const rangeAnchorIdx = useUiStore((s) => s.rangeAnchorIdx)
-  const rangeEndIdx = useUiStore((s) => s.rangeEndIdx)
+  const activeProject = useProjectStore((s) => s.activeProject)
+  const doc = useEditorStore((s) => s.doc)
+  const issues = useEditorStore((s) => s.issues)
+  const selectedLineIdx = useEditorStore((s) => s.selectedLineIdx)
+  const selectedWordIdx = useEditorStore((s) => s.selectedWordIdx)
+  const rangeAnchorIdx = useEditorStore((s) => s.rangeAnchorIdx)
+  const rangeEndIdx = useEditorStore((s) => s.rangeEndIdx)
 
-  const selectLine = useUiStore((s) => s.selectLine)
-  const selectWord = useUiStore((s) => s.selectWord)
-  const selectLineRange = useUiStore((s) => s.selectLineRange)
-  const clearLineRange = useUiStore((s) => s.clearLineRange)
-  const setCurrentMs = useUiStore((s) => s.setCurrentMs)
-  const updateDoc = useUiStore((s) => s.updateDoc)
+  const selectLine = useEditorStore((s) => s.selectLine)
+  const selectWord = useEditorStore((s) => s.selectWord)
+  const selectLineRange = useEditorStore((s) => s.selectLineRange)
+  const clearLineRange = useEditorStore((s) => s.clearLineRange)
+  const mutateDoc = useEditorStore((s) => s.mutateDoc)
+  const jumpToIssue = useEditorStore((s) => s.jumpToIssue)
 
-  const lines = activeBundle?.doc?.lines ?? []
+  const seekTo = usePlaybackStore((s) => s.seekTo)
+
+  const openContextMenu = useUiStore((s) => s.openContextMenu)
+  const setLyricsImportOpen = useUiStore((s) => s.setLyricsImportOpen)
+
+  const lines = doc?.lines ?? []
+
+  const [playing, setPlaying] = useState<PlayingHighlight>(() =>
+    computePlayingHighlight(lines, usePlaybackStore.getState().getClockMs()),
+  )
+  const [editingLineIdx, setEditingLineIdx] = useState<number | null>(null)
+  const [draftText, setDraftText] = useState('')
+
+  const linesRef = useRef(lines)
+  linesRef.current = lines
+  const playingRef = useRef(playing)
+  playingRef.current = playing
+
+  const syncToClock = useCallback((ms: number) => {
+    const next = computePlayingHighlight(linesRef.current, ms)
+    const prev = playingRef.current
+    if (
+      next.lineIdx !== prev.lineIdx ||
+      next.bgLineIdx !== prev.bgLineIdx ||
+      next.wordIdx !== prev.wordIdx ||
+      next.bgWordIdx !== prev.bgWordIdx
+    ) {
+      playingRef.current = next
+      setPlaying(next)
+    }
+  }, [])
+
+  // Subscribe to imperative clock; updates React ONLY when active line or active word changes
+  useEffect(() => {
+    syncToClock(usePlaybackStore.getState().getClockMs())
+    return usePlaybackStore.getState().subscribeClock(syncToClock)
+  }, [syncToClock])
+
+  useEffect(() => {
+    syncToClock(usePlaybackStore.getState().getClockMs())
+  }, [lines, syncToClock])
 
   // Range bounds if Shift+Click range is active
   const rangeBounds = useMemo(() => {
@@ -34,55 +135,75 @@ export function LyricsPanel() {
     return { lo, hi, count: hi - lo + 1 }
   }, [rangeAnchorIdx, rangeEndIdx])
 
-  // Lightweight heuristic issue counter (short words <60ms, parked words, non-bg overlaps >20ms)
-  const issueCount = useMemo(() => {
-    let count = 0
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]
-      if (line.end_ms - line.start_ms < 300) count++
-      if (i > 0) {
-        const prev = lines[i - 1]
-        if (prev.role !== 'bg' && line.role !== 'bg' && prev.end_ms - line.start_ms > 20) {
-          count++
-        }
-      }
-      const words = line.words ?? []
-      for (let j = 0; j < words.length; j++) {
-        const w = words[j]
-        if (w._parked) {
-          count++
-          continue
-        }
-        const next = words.slice(j + 1).find((nw) => !nw._parked)
-        const end = w.end_ms ?? next?.start_ms ?? line.end_ms
-        if (end - w.start_ms < 60) count++
+  const issuesByLine = useMemo(() => {
+    const map = new Map<number, TimingIssue[]>()
+    for (const issue of issues) {
+      const existing = map.get(issue.lineIdx)
+      if (existing) {
+        existing.push(issue)
+      } else {
+        map.set(issue.lineIdx, [issue])
       }
     }
-    return count
-  }, [lines])
+    return map
+  }, [issues])
+
+  const errorCount = useMemo(
+    () => issues.reduce((acc, iss) => (iss.severity === 'error' ? acc + 1 : acc), 0),
+    [issues],
+  )
 
   const handleAddLine = () => {
-    const lastEnd = lines.length > 0 ? lines[lines.length - 1].end_ms : currentMs
-    const start = Math.max(lastEnd + 200, currentMs)
-    const end = start + 2500
-    updateDoc((doc) => ({
-      ...doc,
-      lines: [
-        ...doc.lines,
-        {
-          text: 'New lyric line',
-          start_ms: start,
-          end_ms: end,
-          words: [
-            { text: 'New ', start_ms: start },
-            { text: 'lyric ', start_ms: start + 800 },
-            { text: 'line', start_ms: start + 1600 },
-          ],
+    const clockMs = usePlaybackStore.getState().getClockMs()
+    const lastEnd = lines.length > 0 ? lines[lines.length - 1].end_ms : clockMs
+    const targetStart = Math.max(lastEnd + 200, clockMs)
+    let insertedIdx = lines.length
+
+    mutateDoc(
+      (currentDoc) => {
+        const res = addLine(currentDoc, targetStart, 'New lyric line')
+        insertedIdx = res.lineIdx
+        return res.doc
+      },
+      {
+        label: 'Add lyric line',
+        selection: {
+          selectedLineIdx: insertedIdx,
+          selectedWordIdx: 0,
+          rangeAnchorIdx: insertedIdx,
+          rangeEndIdx: null,
         },
-      ],
-    }))
-    selectLine(lines.length, 0)
-    setCurrentMs(start)
+      },
+    )
+    selectLine(insertedIdx, 0)
+    seekTo(targetStart)
+  }
+
+  const startEditingLine = (li: number, text: string) => {
+    setEditingLineIdx(li)
+    setDraftText(text)
+  }
+
+  const commitInlineEdit = (li: number) => {
+    const targetLine = lines[li]
+    setEditingLineIdx(null)
+    if (!targetLine) return
+    if (draftText.trim() === targetLine.text.trim() && draftText === targetLine.text) return
+
+    mutateDoc(
+      (currentDoc) => ({
+        ...currentDoc,
+        lines: currentDoc.lines.map((l, idx) =>
+          idx === li ? retimeLineFromText(l, draftText) : l,
+        ),
+      }),
+      { label: 'Edit line text' },
+    )
+  }
+
+  const cancelInlineEdit = () => {
+    setEditingLineIdx(null)
+    setDraftText('')
   }
 
   return (
@@ -90,28 +211,64 @@ export function LyricsPanel() {
       {/* Compact Header Toolbar */}
       <div className="flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-recessed px-2">
         <div className="flex items-center gap-1">
-          <Button size="xs" variant="secondary" onClick={handleAddLine}>
+          <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!doc}>
             <Plus />
             Line
           </Button>
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => toast.info('Use Project / AI panel to search LRCLIB or import .yaml/.lrc/.txt.')}
+            onClick={() => setLyricsImportOpen(true)}
+            disabled={!activeProject}
+            title="Import .yaml / .lrc / .txt lyrics"
           >
             <FileUp />
             Import
           </Button>
         </div>
 
-        <Badge
-          variant={issueCount > 0 ? 'warning' : 'outline'}
-          className="font-timecode"
-          title="Heuristic timing issues detected"
-        >
-          {issueCount > 0 && <AlertTriangle />}
-          {issueCount} {issueCount === 1 ? 'issue' : 'issues'}
-        </Badge>
+        <div className="flex items-center gap-1">
+          {issues.length > 0 && (
+            <>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => jumpToIssue(-1)}
+                title="Previous issue (Shift+N)"
+              >
+                <ChevronLeft className="size-3" />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => jumpToIssue(1)}
+                title="Next issue (N)"
+              >
+                <ChevronRight className="size-3" />
+              </Button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (issues.length > 0) jumpToIssue(1)
+            }}
+            className="cursor-pointer"
+            title={
+              issues.length > 0
+                ? 'Click to jump to next timing issue (N / Shift+N)'
+                : 'No heuristic timing issues'
+            }
+          >
+            <Badge
+              variant={errorCount > 0 ? 'destructive' : issues.length > 0 ? 'warning' : 'outline'}
+              className="font-timecode"
+            >
+              {issues.length > 0 && <AlertTriangle />}
+              {issues.length} {issues.length === 1 ? 'issue' : 'issues'}
+            </Badge>
+          </button>
+        </div>
       </div>
 
       {/* Inline Shift+Click Range Re-Sync Bar */}
@@ -150,7 +307,7 @@ export function LyricsPanel() {
         {lines.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-xs text-muted-foreground">
             <span>No lyric lines in this project yet.</span>
-            <Button size="xs" variant="secondary" onClick={handleAddLine}>
+            <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!doc}>
               <Plus />
               Add First Line
             </Button>
@@ -161,19 +318,45 @@ export function LyricsPanel() {
               const isSelected = selectedLineIdx === li
               const inRange =
                 rangeBounds !== null && li >= rangeBounds.lo && li <= rangeBounds.hi
-              const isPlayingHere = currentMs >= line.start_ms && currentMs <= line.end_ms
+              const isPlayingLead = playing.lineIdx === li
+              const isPlayingBg = playing.bgLineIdx === li
+              const isPlayingHere = isPlayingLead || isPlayingBg
+              const activeWordIdxHere = isPlayingLead
+                ? playing.wordIdx
+                : isPlayingBg
+                  ? playing.bgWordIdx
+                  : null
+              const lineIssues = issuesByLine.get(li)
+              const hasLineError = lineIssues?.some((i) => i.severity === 'error') ?? false
               const words = line.words ?? []
+              const isEditing = editingLineIdx === li
 
               return (
                 <div
                   key={`${li}-${line.start_ms}`}
                   onClick={(e) => {
+                    if (isEditing) return
                     if (e.shiftKey) {
                       selectLineRange(li)
                     } else {
                       selectLine(li, null)
-                      setCurrentMs(line.start_ms)
+                      seekTo(line.start_ms)
                     }
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation()
+                    startEditingLine(li, line.text)
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    selectLine(li, null)
+                    openContextMenu({
+                      kind: 'line',
+                      x: e.clientX,
+                      y: e.clientY,
+                      lineIdx: li,
+                      timeMs: line.start_ms,
+                    })
                   }}
                   className={cn(
                     'group relative flex cursor-pointer items-start gap-2 px-2.5 py-2 transition-colors',
@@ -196,16 +379,27 @@ export function LyricsPanel() {
                     )}
                   />
 
-                  {/* Line Number & Timecode */}
+                  {/* Line Number, Role & Timecode */}
                   <div className="flex w-16 shrink-0 flex-col gap-0.5 pt-0.5">
                     <div className="flex items-center gap-1">
                       <span className="font-timecode text-[10px] text-muted-foreground/70">
                         {String(li + 1).padStart(2, '0')}
                       </span>
                       {line.role === 'bg' && (
-                        <Badge variant="bg" className="px-1 py-0 text-[9px]">
-                          bg
+                        <Badge variant="bg" className="px-1 py-0 text-[8.5px]">
+                          BG
                         </Badge>
+                      )}
+                      {lineIssues && lineIssues.length > 0 && (
+                        <span
+                          title={lineIssues.map((i) => i.message).join(' · ')}
+                          className={cn(
+                            'inline-flex items-center',
+                            hasLineError ? 'text-status-err' : 'text-status-warn',
+                          )}
+                        >
+                          <AlertTriangle className="size-2.5" />
+                        </span>
                       )}
                     </div>
                     <span className="font-timecode text-[10px] text-timecode/85">
@@ -213,16 +407,35 @@ export function LyricsPanel() {
                     </span>
                   </div>
 
-                  {/* Interactive Word Spans */}
+                  {/* Interactive Word Spans or Inline LCS Editor */}
                   <div className="min-w-0 flex-1 text-xs leading-relaxed">
-                    {words.length > 0 ? (
+                    {isEditing ? (
+                      <div
+                        className="flex items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Input
+                          autoFocus
+                          value={draftText}
+                          onChange={(e) => setDraftText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              commitInlineEdit(li)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              cancelInlineEdit()
+                            }
+                          }}
+                          onBlur={() => commitInlineEdit(li)}
+                          className="h-6 text-xs"
+                        />
+                      </div>
+                    ) : words.length > 0 ? (
                       <div className="flex flex-wrap gap-y-0.5">
                         {words.map((word, wi) => {
                           const wSelected = isSelected && selectedWordIdx === wi
-                          const next = words.slice(wi + 1).find((nw) => !nw._parked)
-                          const wEnd = word.end_ms ?? next?.start_ms ?? line.end_ms
-                          const wActive =
-                            !word._parked && currentMs >= word.start_ms && currentMs < wEnd
+                          const wActive = !word._parked && activeWordIdxHere === wi
                           return (
                             <span
                               key={`${wi}-${word.start_ms}`}
@@ -233,7 +446,20 @@ export function LyricsPanel() {
                                   return
                                 }
                                 selectWord(li, wi)
-                                setCurrentMs(word.start_ms)
+                                seekTo(word.start_ms)
+                              }}
+                              onContextMenu={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                selectWord(li, wi)
+                                openContextMenu({
+                                  kind: 'word',
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  lineIdx: li,
+                                  wordIdx: wi,
+                                  timeMs: word.start_ms,
+                                })
                               }}
                               className={cn(
                                 'rounded px-0.5 whitespace-pre transition-colors',
@@ -255,6 +481,21 @@ export function LyricsPanel() {
                       <span className="text-foreground/85">{line.text}</span>
                     )}
                   </div>
+
+                  {/* Hover Inline Edit Trigger */}
+                  {!isEditing && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        startEditingLine(li, line.text)
+                      }}
+                      title="Edit line text (preserves word timestamps via LCS)"
+                      className="mt-0.5 hidden shrink-0 rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground group-hover:inline-flex"
+                    >
+                      <Pencil className="size-3" />
+                    </button>
+                  )}
                 </div>
               )
             })}
@@ -264,7 +505,7 @@ export function LyricsPanel() {
 
       {/* Bottom Tip */}
       <div className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[10px] text-muted-foreground">
-        <span>Shift+Click lines to range Re-sync</span>
+        <span>Double-click to LCS edit · Shift+Click to range Re-sync</span>
         <span className="font-timecode">{lines.length} lines</span>
       </div>
     </div>

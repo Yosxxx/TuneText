@@ -6,32 +6,32 @@
 :root {
   color-scheme: dark;
 
-  /* Studio Dark Core Surfaces (Linear / DaVinci Resolve Aesthetic) */
-  --background: oklch(0.145 0.005 275);         /* #0B0B0E App Shell / Gutter */
-  --foreground: oklch(0.935 0.004 275);         /* #EAEAEF Primary Ink */
-  --card: oklch(0.195 0.006 275);               /* #151519 Panel Surface */
-  --card-foreground: oklch(0.935 0.004 275);
-  --popover: oklch(0.220 0.007 275);            /* #1C1C22 Floating Popovers */
-  --popover-foreground: oklch(0.955 0.004 275);
-  --surface-recessed: oklch(0.160 0.005 275);   /* #0F0F13 Recessed Wells / Waveform Troughs */
-  --surface-elevated: oklch(0.235 0.007 275);   /* #1F1F26 Hover / Raised Headers */
+  /* Studio Dark Core Surfaces (Neutral Charcoal / Graphite) */
+  --background: #141414;                        /* App Shell / Gutter */
+  --foreground: #EBEBEB;                        /* Primary Ink */
+  --card: #1E1E1E;                              /* Panel Surface */
+  --card-foreground: #EBEBEB;
+  --popover: #242424;                           /* Floating Popovers */
+  --popover-foreground: #F3F3F3;
+  --surface-recessed: #181818;                  /* Recessed Wells / Waveform Troughs / Timeline Canvas */
+  --surface-elevated: #262626;                  /* Hover / Raised Headers */
 
   /* Interactive Accents */
   --primary: oklch(0.62 0.19 258);              /* #3B82F6 Electric Studio Blue */
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.240 0.007 275);          /* #202027 Subtle Controls */
-  --secondary-foreground: oklch(0.91 0.004 275);
-  --muted: oklch(0.212 0.006 275);              /* #1A1A20 Muted Containers */
-  --muted-foreground: oklch(0.64 0.008 275);    /* #8E8E9B Secondary Labels */
-  --accent: oklch(0.270 0.009 275);             /* #27272F Hover Fill */
-  --accent-foreground: oklch(0.965 0.003 275);
+  --secondary: #282828;                         /* Subtle Controls */
+  --secondary-foreground: #E4E4E4;
+  --muted: #222222;                             /* Muted Containers */
+  --muted-foreground: #9A9A9A;                  /* Secondary Labels */
+  --accent: #2E2E2E;                            /* Hover Fill */
+  --accent-foreground: #F5F5F5;
   --destructive: oklch(0.62 0.22 18);           /* #F43F5E Rose Alert */
   --destructive-foreground: oklch(0.985 0 0);
 
   /* Crisp 1px Hairline Borders & Focus Rings */
-  --border: oklch(0.275 0.008 275);             /* #26262C 1px Studio Hairline */
-  --border-subtle: oklch(0.230 0.006 275);      /* #1D1D23 Inner Dividers */
-  --input: oklch(0.160 0.005 275);              /* Recessed Input Well */
+  --border: #323232;                            /* 1px Studio Hairline */
+  --border-subtle: #282828;                     /* Inner Dividers */
+  --input: #181818;                             /* Recessed Input Well */
   --ring: oklch(0.65 0.18 258);
   --radius: 0.375rem;
 
@@ -139,14 +139,14 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: oklch(0.32 0.008 275 / 0.65);
+  background: rgba(120, 120, 120, 0.45);
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.42 0.010 275 / 0.85);
+  background: rgba(155, 155, 155, 0.65);
   border: 2px solid transparent;
   background-clip: content-box;
 }

@@ -1,90 +1,143 @@
 import { useEffect } from 'react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Toaster } from 'sonner'
+import { AudioDelayDialog } from '@/components/dialogs/AudioDelayDialog'
+import { LrclibSearchDialog } from '@/components/dialogs/LrclibSearchDialog'
+import { LyricsImportDialog } from '@/components/dialogs/LyricsImportDialog'
+import { RelinkMediaDialog } from '@/components/dialogs/RelinkMediaDialog'
+import { SaveHistoryDialog } from '@/components/dialogs/SaveHistoryDialog'
+import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog'
 import { HomeScreen } from '@/components/home/HomeScreen'
+import { CommandPalette } from '@/components/shell/CommandPalette'
 import { StatusBar } from '@/components/shell/StatusBar'
+import { StudioContextMenu } from '@/components/shell/StudioContextMenu'
 import { Titlebar } from '@/components/shell/Titlebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { DockWorkspace } from '@/components/workspace/DockWorkspace'
+import { installStudioShortcuts } from '@/lib/shortcuts'
+import { isTauriRuntime } from '@/lib/tauri'
+import { useEditorStore } from '@/store/editorStore'
+import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  const tag = target.tagName
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  )
-}
 
 export function App() {
   const view = useUiStore((s) => s.view)
-  const initApp = useUiStore((s) => s.initApp)
+  const audioDelayOpen = useUiStore((s) => s.audioDelayOpen)
+  const setAudioDelayOpen = useUiStore((s) => s.setAudioDelayOpen)
+  const lyricsImportOpen = useUiStore((s) => s.lyricsImportOpen)
+  const setLyricsImportOpen = useUiStore((s) => s.setLyricsImportOpen)
+  const lrclibSearchOpen = useUiStore((s) => s.lrclibSearchOpen)
+  const setLrclibSearchOpen = useUiStore((s) => s.setLrclibSearchOpen)
 
+  const dirty = useEditorStore((s) => s.dirty)
+  const autosaveMode = useProjectStore((s) => s.autosaveMode)
+  const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null)
+
+  // Initialize backend listeners, settings, media server port, and project list
   useEffect(() => {
-    void initApp()
-  }, [initApp])
+    void useProjectStore.getState().initApp()
+  }, [])
 
+  // Install studio keyboard shortcuts (T tap/hold, V/A/B/C/H, Ctrl+Z/Y, Ctrl+K, Ctrl+S, etc.)
+  useEffect(() => {
+    return installStudioShortcuts()
+  }, [])
+
+  // Global Ctrl/Cmd+N shortcut to open New Project dialog
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const state = useUiStore.getState()
       const mod = e.ctrlKey || e.metaKey
+      if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'n') return
 
-      // Ctrl/Cmd+S: Save active project
-      if (mod && e.key.toLowerCase() === 's') {
-        if (state.view === 'workspace' && state.activeBundle) {
-          e.preventDefault()
-          void state.saveActiveProject('manual')
+      const ui = useUiStore.getState()
+      const anyModalOpen =
+        ui.newProjectOpen ||
+        ui.legacyImportOpen ||
+        ui.audioDelayOpen ||
+        ui.saveHistoryOpen ||
+        ui.commandPaletteOpen ||
+        ui.shortcutsOpen ||
+        ui.relinkMediaOpen ||
+        ui.lyricsImportOpen ||
+        ui.lrclibSearchOpen
+      if (anyModalOpen) return
+
+      e.preventDefault()
+      void (async () => {
+        if (ui.view !== 'home') {
+          if (useEditorStore.getState().dirty && useProjectStore.getState().activeProject) {
+            await useProjectStore.getState().saveActiveProject('switch')
+          }
+          useProjectStore.getState().closeProject()
         }
-        return
-      }
-
-      // Ctrl/Cmd+N: New project dialog
-      if (mod && e.key.toLowerCase() === 'n') {
-        e.preventDefault()
-        if (state.view !== 'home') state.closeProject()
-        state.setNewProjectOpen(true)
-        return
-      }
-
-      if (mod || e.altKey || isEditableTarget(e.target)) return
-      if (state.view !== 'workspace') return
-
-      switch (e.key.toLowerCase()) {
-        case 'v':
-          e.preventDefault()
-          state.setTool('select')
-          break
-        case 'a':
-          e.preventDefault()
-          state.setTool('forward')
-          break
-        case 'b':
-          e.preventDefault()
-          state.setTool('ripple')
-          break
-        case 'c':
-          e.preventDefault()
-          state.setTool('razor')
-          break
-        case 'h':
-          e.preventDefault()
-          state.setTool('hand')
-          break
-        case 's':
-          e.preventDefault()
-          state.toggleSnap()
-          break
-        case ' ':
-          e.preventDefault()
-          state.togglePlay()
-          break
-      }
+        useUiStore.getState().setNewProjectOpen(true)
+      })()
     }
-
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  // Autosave scheduler ('change' -> 1200ms debounce; number -> N minutes interval; 'off' -> disabled)
+  useEffect(() => {
+    if (!activeProjectId || autosaveMode === 'off') return
+
+    const triggerAutosave = () => {
+      const editor = useEditorStore.getState()
+      const project = useProjectStore.getState()
+      if (!editor.dirty || !project.activeProject || project.saveLabel === 'Saving…') return
+      void project.saveActiveProject('autosave')
+    }
+
+    if (autosaveMode === 'change') {
+      if (!dirty) return
+      const timer = window.setTimeout(triggerAutosave, 1200)
+      return () => window.clearTimeout(timer)
+    }
+
+    if (typeof autosaveMode === 'number' && autosaveMode > 0) {
+      const intervalMs = Math.max(1, autosaveMode) * 60_000
+      const interval = window.setInterval(triggerAutosave, intervalMs)
+      return () => window.clearInterval(interval)
+    }
+  }, [dirty, autosaveMode, activeProjectId])
+
+  // Re-entrant Tauri close guard: flush dirty project before closing window
+  useEffect(() => {
+    if (!isTauriRuntime()) return
+    const allowCloseRef = { current: false }
+    let unlisten: (() => void) | undefined
+    let disposed = false
+
+    void getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        if (allowCloseRef.current) return
+        const { dirty: isDirty } = useEditorStore.getState()
+        const { activeProject, saveActiveProject } = useProjectStore.getState()
+        if (!isDirty || !activeProject) return
+
+        event.preventDefault()
+        try {
+          await saveActiveProject('exit')
+        } catch {
+          // Ensure window still closes if exit save throws
+        } finally {
+          allowCloseRef.current = true
+          await getCurrentWindow().close()
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn()
+        } else {
+          unlisten = fn
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
   }, [])
 
   return (
@@ -96,6 +149,17 @@ export function App() {
         </main>
         <StatusBar />
       </div>
+
+      {/* Global Studio Dialogs & Menus */}
+      <AudioDelayDialog open={audioDelayOpen} onOpenChange={setAudioDelayOpen} />
+      <LyricsImportDialog open={lyricsImportOpen} onOpenChange={setLyricsImportOpen} />
+      <LrclibSearchDialog open={lrclibSearchOpen} onOpenChange={setLrclibSearchOpen} />
+      <SaveHistoryDialog />
+      <RelinkMediaDialog />
+      <ShortcutsDialog />
+      <CommandPalette />
+      <StudioContextMenu />
+
       <Toaster
         theme="dark"
         position="bottom-right"

@@ -42,6 +42,7 @@ import {
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { ExtractedTags, LegacyProjectInfo, MediaMode, ProjectSummary } from '@/types/project'
 
@@ -58,17 +59,17 @@ function basenameNoExt(filePath: string): string {
 }
 
 export function HomeScreen() {
-  const projects = useUiStore((s) => s.projects)
-  const projectsLoading = useUiStore((s) => s.projectsLoading)
-  const mediaServerPort = useUiStore((s) => s.mediaServerPort)
+  const projects = useProjectStore((s) => s.projects)
+  const projectsLoading = useProjectStore((s) => s.projectsLoading)
+  const mediaServerPort = useProjectStore((s) => s.mediaServerPort)
+  const refreshProjects = useProjectStore((s) => s.refreshProjects)
+  const openProject = useProjectStore((s) => s.openProject)
+  const createProject = useProjectStore((s) => s.createProject)
+  const deleteProject = useProjectStore((s) => s.deleteProject)
+  const importLegacyProject = useProjectStore((s) => s.importLegacyProject)
+
   const newProjectOpen = useUiStore((s) => s.newProjectOpen)
   const legacyImportOpen = useUiStore((s) => s.legacyImportOpen)
-
-  const refreshProjects = useUiStore((s) => s.refreshProjects)
-  const openProject = useUiStore((s) => s.openProject)
-  const createProject = useUiStore((s) => s.createProject)
-  const deleteProject = useUiStore((s) => s.deleteProject)
-  const importLegacyProject = useUiStore((s) => s.importLegacyProject)
   const setNewProjectOpen = useUiStore((s) => s.setNewProjectOpen)
   const setLegacyImportOpen = useUiStore((s) => s.setLegacyImportOpen)
 

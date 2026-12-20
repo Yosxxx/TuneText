@@ -1,0 +1,475 @@
+import { create } from 'zustand'
+import type { LyricsDoc } from '@/types/lyrics'
+import { computeSubLanes } from '@/lib/editOps'
+import { scanIssues, type TimingIssue } from '@/lib/issues'
+import { usePlaybackStore } from '@/store/playbackStore'
+
+export const MAX_UNDO = 300
+const COALESCE_WINDOW_MS = 600
+
+export interface SelectionSnapshot {
+  selectedLineIdx: number | null
+  selectedWordIdx: number | null
+  rangeAnchorIdx: number | null
+  rangeEndIdx: number | null
+}
+
+export interface UndoEntry {
+  label: string
+  doc: LyricsDoc
+  selection: SelectionSnapshot
+  timestamp: number
+  coalesceKey?: string
+}
+
+export interface EditorStoreState extends SelectionSnapshot {
+  doc: LyricsDoc | null
+  subLanes: Array<0 | 1>
+  hasAnySubLane: boolean
+  issues: TimingIssue[]
+  undoStack: UndoEntry[]
+  redoStack: UndoEntry[]
+  activeTransaction: { label: string; baselineDoc: LyricsDoc; baselineSel: SelectionSnapshot } | null
+  dirty: boolean
+  lastJumpedIssueId: string | null
+
+  loadDoc: (doc: LyricsDoc | null, resetHistory?: boolean) => void
+  mutateDoc: (
+    updater: (doc: LyricsDoc) => LyricsDoc,
+    opts?: {
+      label?: string
+      coalesceKey?: string
+      skipHistory?: boolean
+      selection?: Partial<SelectionSnapshot>
+    },
+  ) => void
+  beginTransaction: (label: string) => void
+  previewTransaction: (updater: (doc: LyricsDoc) => LyricsDoc) => void
+  commitTransaction: () => void
+  cancelTransaction: () => void
+  undo: () => boolean
+  redo: () => boolean
+  canUndo: () => boolean
+  canRedo: () => boolean
+  selectLine: (lineIdx: number | null, wordIdx?: number | null) => void
+  selectWord: (lineIdx: number, wordIdx: number) => void
+  selectLineRange: (targetIdx: number) => void
+  clearLineRange: () => void
+  jumpToIssue: (dir: 1 | -1) => TimingIssue | null
+  markClean: () => void
+}
+
+function deriveDocMeta(doc: LyricsDoc | null): {
+  subLanes: Array<0 | 1>
+  hasAnySubLane: boolean
+  issues: TimingIssue[]
+} {
+  if (!doc) {
+    return {
+      subLanes: [],
+      hasAnySubLane: false,
+      issues: [],
+    }
+  }
+  const subLanes = computeSubLanes(doc.lines)
+  const hasAnySubLane = subLanes.some((lane) => lane === 1)
+  const issues = scanIssues(doc)
+  return { subLanes, hasAnySubLane, issues }
+}
+
+function snapshotSelection(state: SelectionSnapshot): SelectionSnapshot {
+  return {
+    selectedLineIdx: state.selectedLineIdx,
+    selectedWordIdx: state.selectedWordIdx,
+    rangeAnchorIdx: state.rangeAnchorIdx,
+    rangeEndIdx: state.rangeEndIdx,
+  }
+}
+
+function clampSelection(doc: LyricsDoc | null, sel: SelectionSnapshot): SelectionSnapshot {
+  if (!doc || doc.lines.length === 0) {
+    return {
+      selectedLineIdx: null,
+      selectedWordIdx: null,
+      rangeAnchorIdx: null,
+      rangeEndIdx: null,
+    }
+  }
+
+  const maxLine = doc.lines.length - 1
+  const selectedLineIdx =
+    sel.selectedLineIdx != null
+      ? Math.max(0, Math.min(maxLine, sel.selectedLineIdx))
+      : null
+
+  let selectedWordIdx: number | null = null
+  if (selectedLineIdx != null && sel.selectedWordIdx != null) {
+    const words = doc.lines[selectedLineIdx]?.words ?? []
+    if (words.length > 0) {
+      selectedWordIdx = Math.max(0, Math.min(words.length - 1, sel.selectedWordIdx))
+    }
+  }
+
+  const rangeAnchorIdx =
+    sel.rangeAnchorIdx != null
+      ? Math.max(0, Math.min(maxLine, sel.rangeAnchorIdx))
+      : null
+  const rangeEndIdx =
+    sel.rangeEndIdx != null
+      ? Math.max(0, Math.min(maxLine, sel.rangeEndIdx))
+      : null
+
+  return {
+    selectedLineIdx,
+    selectedWordIdx,
+    rangeAnchorIdx,
+    rangeEndIdx,
+  }
+}
+
+function initialSelectionForDoc(doc: LyricsDoc | null): SelectionSnapshot {
+  if (!doc || doc.lines.length === 0) {
+    return {
+      selectedLineIdx: null,
+      selectedWordIdx: null,
+      rangeAnchorIdx: null,
+      rangeEndIdx: null,
+    }
+  }
+  const hasFirstWord = Boolean(doc.lines[0]?.words?.length)
+  return {
+    selectedLineIdx: 0,
+    selectedWordIdx: hasFirstWord ? 0 : null,
+    rangeAnchorIdx: 0,
+    rangeEndIdx: null,
+  }
+}
+
+function pushUndoEntry(stack: UndoEntry[], entry: UndoEntry): UndoEntry[] {
+  const next = [...stack, entry]
+  return next.length > MAX_UNDO ? next.slice(next.length - MAX_UNDO) : next
+}
+
+export const useEditorStore = create<EditorStoreState>((set, get) => ({
+  doc: null,
+  subLanes: [],
+  hasAnySubLane: false,
+  issues: [],
+  undoStack: [],
+  redoStack: [],
+  activeTransaction: null,
+  dirty: false,
+  lastJumpedIssueId: null,
+
+  selectedLineIdx: null,
+  selectedWordIdx: null,
+  rangeAnchorIdx: null,
+  rangeEndIdx: null,
+
+  loadDoc: (doc, resetHistory = false) => {
+    const meta = deriveDocMeta(doc)
+    const sel = initialSelectionForDoc(doc)
+    set((s) => ({
+      doc,
+      ...meta,
+      ...sel,
+      lastJumpedIssueId: null,
+      ...(resetHistory
+        ? {
+            undoStack: [],
+            redoStack: [],
+            activeTransaction: null,
+            dirty: false,
+          }
+        : {
+            activeTransaction: null,
+            dirty: s.dirty,
+          }),
+    }))
+  },
+
+  mutateDoc: (updater, opts) => {
+    const state = get()
+    if (!state.doc) return
+
+    const nextDoc = updater(state.doc)
+    const currentSel = snapshotSelection(state)
+    const mergedSel = opts?.selection ? { ...currentSel, ...opts.selection } : currentSel
+    const clampedSel = clampSelection(nextDoc, mergedSel)
+
+    if (nextDoc === state.doc) {
+      if (
+        clampedSel.selectedLineIdx !== currentSel.selectedLineIdx ||
+        clampedSel.selectedWordIdx !== currentSel.selectedWordIdx ||
+        clampedSel.rangeAnchorIdx !== currentSel.rangeAnchorIdx ||
+        clampedSel.rangeEndIdx !== currentSel.rangeEndIdx
+      ) {
+        set(clampedSel)
+      }
+      return
+    }
+
+    const meta = deriveDocMeta(nextDoc)
+    const now = Date.now()
+    let nextUndoStack = state.undoStack
+    let nextRedoStack = state.redoStack
+
+    if (!opts?.skipHistory) {
+      const label = opts?.label ?? 'Edit'
+      const coalesceKey = opts?.coalesceKey
+      const top = state.undoStack[state.undoStack.length - 1]
+      if (
+        coalesceKey &&
+        top &&
+        top.coalesceKey === coalesceKey &&
+        now - top.timestamp <= COALESCE_WINDOW_MS
+      ) {
+        nextUndoStack = [
+          ...state.undoStack.slice(0, -1),
+          {
+            ...top,
+            label,
+            timestamp: now,
+          },
+        ]
+      } else {
+        nextUndoStack = pushUndoEntry(state.undoStack, {
+          label,
+          doc: state.doc,
+          selection: currentSel,
+          timestamp: now,
+          coalesceKey,
+        })
+      }
+      nextRedoStack = []
+    }
+
+    set({
+      doc: nextDoc,
+      ...meta,
+      ...clampedSel,
+      undoStack: nextUndoStack,
+      redoStack: nextRedoStack,
+      dirty: true,
+    })
+  },
+
+  beginTransaction: (label) => {
+    const state = get()
+    if (!state.doc) return
+    set({
+      activeTransaction: {
+        label,
+        baselineDoc: state.doc,
+        baselineSel: snapshotSelection(state),
+      },
+    })
+  },
+
+  previewTransaction: (updater) => {
+    const state = get()
+    if (!state.doc) return
+    const nextDoc = updater(state.doc)
+    if (nextDoc === state.doc) return
+    const meta = deriveDocMeta(nextDoc)
+    const clampedSel = clampSelection(nextDoc, state)
+    set({
+      doc: nextDoc,
+      ...meta,
+      ...clampedSel,
+    })
+  },
+
+  commitTransaction: () => {
+    const state = get()
+    const tx = state.activeTransaction
+    if (!tx) return
+
+    if (!state.doc || state.doc === tx.baselineDoc) {
+      set({ activeTransaction: null })
+      return
+    }
+
+    const nextUndoStack = pushUndoEntry(state.undoStack, {
+      label: tx.label,
+      doc: tx.baselineDoc,
+      selection: tx.baselineSel,
+      timestamp: Date.now(),
+    })
+
+    set({
+      activeTransaction: null,
+      undoStack: nextUndoStack,
+      redoStack: [],
+      dirty: true,
+    })
+  },
+
+  cancelTransaction: () => {
+    const state = get()
+    const tx = state.activeTransaction
+    if (!tx) return
+
+    const meta = deriveDocMeta(tx.baselineDoc)
+    const clampedSel = clampSelection(tx.baselineDoc, tx.baselineSel)
+    set({
+      doc: tx.baselineDoc,
+      ...meta,
+      ...clampedSel,
+      activeTransaction: null,
+    })
+  },
+
+  undo: () => {
+    const state = get()
+    if (state.activeTransaction) {
+      get().cancelTransaction()
+    }
+    const fresh = get()
+    if (fresh.undoStack.length === 0 || !fresh.doc) return false
+
+    const entry = fresh.undoStack[fresh.undoStack.length - 1]
+    const nextUndoStack = fresh.undoStack.slice(0, -1)
+    const nextRedoStack = pushUndoEntry(fresh.redoStack, {
+      label: entry.label,
+      doc: fresh.doc,
+      selection: snapshotSelection(fresh),
+      timestamp: Date.now(),
+    })
+
+    const meta = deriveDocMeta(entry.doc)
+    const clampedSel = clampSelection(entry.doc, entry.selection)
+    set({
+      doc: entry.doc,
+      ...meta,
+      ...clampedSel,
+      undoStack: nextUndoStack,
+      redoStack: nextRedoStack,
+      dirty: true,
+    })
+    return true
+  },
+
+  redo: () => {
+    const state = get()
+    if (state.activeTransaction) {
+      get().cancelTransaction()
+    }
+    const fresh = get()
+    if (fresh.redoStack.length === 0 || !fresh.doc) return false
+
+    const entry = fresh.redoStack[fresh.redoStack.length - 1]
+    const nextRedoStack = fresh.redoStack.slice(0, -1)
+    const nextUndoStack = pushUndoEntry(fresh.undoStack, {
+      label: entry.label,
+      doc: fresh.doc,
+      selection: snapshotSelection(fresh),
+      timestamp: Date.now(),
+    })
+
+    const meta = deriveDocMeta(entry.doc)
+    const clampedSel = clampSelection(entry.doc, entry.selection)
+    set({
+      doc: entry.doc,
+      ...meta,
+      ...clampedSel,
+      undoStack: nextUndoStack,
+      redoStack: nextRedoStack,
+      dirty: true,
+    })
+    return true
+  },
+
+  canUndo: () => get().undoStack.length > 0,
+  canRedo: () => get().redoStack.length > 0,
+
+  selectLine: (lineIdx, wordIdx = null) =>
+    set({
+      selectedLineIdx: lineIdx,
+      selectedWordIdx: wordIdx,
+      rangeAnchorIdx: lineIdx,
+      rangeEndIdx: null,
+      lastJumpedIssueId: null,
+    }),
+
+  selectWord: (lineIdx, wordIdx) =>
+    set({
+      selectedLineIdx: lineIdx,
+      selectedWordIdx: wordIdx,
+      rangeAnchorIdx: lineIdx,
+      rangeEndIdx: null,
+      lastJumpedIssueId: null,
+    }),
+
+  selectLineRange: (targetIdx) =>
+    set((s) => {
+      const anchor = s.rangeAnchorIdx ?? s.selectedLineIdx ?? targetIdx
+      return {
+        selectedLineIdx: targetIdx,
+        selectedWordIdx: null,
+        rangeAnchorIdx: anchor,
+        rangeEndIdx: targetIdx,
+        lastJumpedIssueId: null,
+      }
+    }),
+
+  clearLineRange: () => set({ rangeAnchorIdx: null, rangeEndIdx: null }),
+
+  jumpToIssue: (dir) => {
+    const { issues, selectedLineIdx, selectedWordIdx, lastJumpedIssueId } = get()
+    if (issues.length === 0) return null
+
+    const clockMs = usePlaybackStore.getState().getClockMs()
+
+    let targetIdx = -1
+    const idIdx =
+      lastJumpedIssueId != null
+        ? issues.findIndex(
+            (issue) =>
+              issue.id === lastJumpedIssueId &&
+              issue.lineIdx === selectedLineIdx &&
+              (issue.wordIdx ?? null) === selectedWordIdx,
+          )
+        : -1
+
+    if (idIdx !== -1 && Math.abs(clockMs - Math.max(0, issues[idIdx].seekMs - 300)) < 1500) {
+      targetIdx = (idIdx + dir + issues.length) % issues.length
+    } else {
+      const matchedIdx = issues.findIndex(
+        (issue) =>
+          issue.lineIdx === selectedLineIdx &&
+          (issue.wordIdx ?? null) === selectedWordIdx,
+      )
+
+      if (matchedIdx !== -1 && Math.abs(clockMs - Math.max(0, issues[matchedIdx].seekMs - 300)) < 1500) {
+        targetIdx = (matchedIdx + dir + issues.length) % issues.length
+      } else if (dir === 1) {
+        const nextIdx = issues.findIndex((issue) => issue.seekMs > clockMs + 50)
+        targetIdx = nextIdx !== -1 ? nextIdx : 0
+      } else {
+        let prevIdx = -1
+        for (let i = issues.length - 1; i >= 0; i--) {
+          if (issues[i].seekMs < clockMs - 50) {
+            prevIdx = i
+            break
+          }
+        }
+        targetIdx = prevIdx !== -1 ? prevIdx : issues.length - 1
+      }
+    }
+
+    const issue = issues[targetIdx]
+    set({
+      selectedLineIdx: issue.lineIdx,
+      selectedWordIdx: issue.wordIdx ?? null,
+      rangeAnchorIdx: issue.lineIdx,
+      rangeEndIdx: null,
+      lastJumpedIssueId: issue.id,
+    })
+
+    usePlaybackStore.getState().seekTo(Math.max(0, issue.seekMs - 300))
+    return issue
+  },
+
+  markClean: () => set({ dirty: false }),
+}))

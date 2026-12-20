@@ -14,12 +14,9 @@ import {
 import type { ReactNode } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import {
-  STUDIO_TOOLS,
-  useUiStore,
-  type StemMode,
-  type TimelineTool,
-} from '@/store/uiStore'
+import { usePlaybackStore, type StemMode } from '@/store/playbackStore'
+import { useProjectStore } from '@/store/projectStore'
+import { STUDIO_TOOLS, useUiStore, type TimelineTool } from '@/store/uiStore'
 
 const TOOL_ICONS: Record<TimelineTool, ReactNode> = {
   select: <MousePointer2 className="size-3.5" />,
@@ -39,14 +36,16 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
   const activeTool = useUiStore((s) => s.activeTool)
   const snap = useUiStore((s) => s.snap)
   const follow = useUiStore((s) => s.follow)
-  const stemMode = useUiStore((s) => s.stemMode)
   const pps = useUiStore((s) => s.pps)
-  const hasVocals = useUiStore((s) => s.activeBundle?.has_vocals ?? false)
+
+  const stemMode = usePlaybackStore((s) => s.stemMode)
+  const setStemMode = usePlaybackStore((s) => s.setStemMode)
+
+  const hasVocals = useProjectStore((s) => s.hasVocals)
 
   const setTool = useUiStore((s) => s.setTool)
   const toggleSnap = useUiStore((s) => s.toggleSnap)
   const toggleFollow = useUiStore((s) => s.toggleFollow)
-  const setStemMode = useUiStore((s) => s.setStemMode)
   const setPps = useUiStore((s) => s.setPps)
 
   return (
@@ -190,9 +189,9 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
           <input
             type="range"
             min={15}
-            max={400}
+            max={600}
             step={5}
-            value={Math.min(400, pps)}
+            value={Math.min(600, pps)}
             onChange={(e) => setPps(Number(e.target.value))}
             aria-label="Timeline horizontal zoom"
             className="h-1 w-20 cursor-pointer accent-playhead"
