@@ -1,10 +1,12 @@
 use crate::core::jobs::JobManager;
 use crate::core::projects::{AppSettings, WorkspaceStore};
+use crate::worker::supervisor::WorkerSupervisor;
 use std::sync::{Arc, RwLock};
 
 pub struct AppState {
     pub settings: Arc<RwLock<AppSettings>>,
     pub jobs: Arc<JobManager>,
+    pub supervisor: Arc<WorkerSupervisor>,
     pub media_server_port: u16,
     pub nvenc_available: bool,
 }
@@ -18,6 +20,7 @@ impl AppState {
         Self {
             settings,
             jobs: Arc::new(JobManager::new()),
+            supervisor: Arc::new(WorkerSupervisor::new(nvenc_available)),
             media_server_port,
             nvenc_available,
         }

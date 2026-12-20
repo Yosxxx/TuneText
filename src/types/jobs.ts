@@ -40,3 +40,27 @@ export interface PeaksMeta {
   count: number
   url: string
 }
+
+export interface PythonEnvReport {
+  python_path: string
+  exists: boolean
+  python_version?: string | null
+  torch_version?: string | null
+  cuda_available: boolean
+  gpu_name?: string | null
+  vram_total_mb?: number | null
+  has_demucs: boolean
+  has_stable_ts: boolean
+  has_faster_whisper: boolean
+  has_yt_dlp: boolean
+  error?: string | null
+}
+
+export interface VideoExportResult {
+  file_path: string
+  file_name: string
+  size_bytes: number
+  encoder: string
+  width: number
+  height: number
+}

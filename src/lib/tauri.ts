@@ -18,7 +18,13 @@ import type {
   SequenceConfig,
   SongMeta,
 } from '@/types/project'
-import type { EngineStatus, JobInfo, LrclibTrack, PeaksMeta } from '@/types/jobs'
+import type {
+  EngineStatus,
+  JobInfo,
+  LrclibTrack,
+  PeaksMeta,
+  PythonEnvReport,
+} from '@/types/jobs'
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -77,7 +83,7 @@ export const tauriApi = {
       mediaMode: mediaMode ?? 'linked',
     }),
 
-  // Lyrics import / export & LRCLIB.net
+  // Lyrics import / export, video render & LRCLIB.net
   importLyricsText: (projectId: string, kind: ImportLyricsKind, text: string) =>
     invoke<ProjectBundle>('import_lyrics_text', { projectId, kind, text }),
   exportLyricsText: (projectId: string, format: ExportFormat, savePath?: string | null) =>
@@ -86,11 +92,46 @@ export const tauriApi = {
       format,
       savePath: savePath ?? null,
     }),
+  exportKaraokeVideo: (params: {
+    projectId: string
+    height?: number | null
+    useNvenc?: boolean | null
+    outputPath?: string | null
+  }) => invoke<JobInfo>('export_karaoke_video', { params }),
   searchLrclib: (params: {
     query?: string | null
     trackName?: string | null
     artistName?: string | null
   }) => invoke<LrclibTrack[]>('search_lrclib', { params }),
+
+  // Warm AI Worker, Engine Setup & URL Download
+  detectPythonEnvs: () => invoke<string[]>('detect_python_envs'),
+  inspectEngineEnv: (pythonPath?: string | null) =>
+    invoke<PythonEnvReport>('inspect_engine_env', { pythonPath: pythonPath ?? null }),
+  installWorkerPackages: (pythonPath: string, packages: string[]) =>
+    invoke<JobInfo>('install_worker_packages', { pythonPath, packages }),
+  setupManagedEngine: (useCuda: boolean) =>
+    invoke<JobInfo>('setup_managed_engine', { useCuda }),
+  freeVram: () => invoke<EngineStatus>('free_vram'),
+  separateVocalsOnly: (projectId: string, device?: string | null) =>
+    invoke<JobInfo>('separate_vocals_only', { projectId, device: device ?? null }),
+  runAutoSync: (params: {
+    projectId: string
+    model?: string | null
+    language?: string | null
+    device?: string | null
+  }) => invoke<JobInfo>('run_auto_sync', { params }),
+  runResyncRange: (params: {
+    projectId: string
+    firstLine: number
+    lastLine: number
+    padMs?: number | null
+    model?: string | null
+    language?: string | null
+    device?: string | null
+  }) => invoke<JobInfo>('run_resync_range', { params }),
+  downloadMediaUrl: (projectId: string, url: string) =>
+    invoke<JobInfo>('download_media_url', { projectId, url }),
 
   // Jobs
   listJobs: () => invoke<JobInfo[]>('list_jobs'),

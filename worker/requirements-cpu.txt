@@ -1,0 +1,8 @@
+torch>=2.5.0
+torchaudio>=2.5.0
+demucs>=4.0.1
+stable-ts>=2.17.0
+faster-whisper>=1.1.0
+soundfile>=0.12.1
+yt-dlp>=2025.1.0
+pyyaml>=6.0.2

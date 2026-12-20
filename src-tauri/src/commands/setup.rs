@@ -1,8 +1,6 @@
-use crate::core::ffmpeg;
-use crate::core::jobs::{EngineState, EngineStatus, JobInfo};
+use crate::core::jobs::{EngineStatus, JobInfo};
 use crate::core::projects::{self, AppSettings};
 use crate::state::AppState;
-use std::path::Path;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
@@ -35,30 +33,12 @@ pub fn get_media_server_port(state: State<'_, AppState>) -> u16 {
 
 #[tauri::command]
 pub fn get_engine_status(state: State<'_, AppState>) -> EngineStatus {
-    let settings = state.settings.read().ok().map(|s| s.clone());
-    let has_python = settings
-        .as_ref()
-        .map(|s| !s.linked_python_path.trim().is_empty() && Path::new(&s.linked_python_path).is_file())
-        .unwrap_or(false);
-
-    let engine_state = if has_python {
-        EngineState::Idle
-    } else {
-        EngineState::Unconfigured
-    };
-
-    EngineStatus {
-        state: engine_state,
-        device: if state.nvenc_available {
-            "cuda".to_string()
-        } else {
-            "cpu".to_string()
-        },
-        model: None,
-        vram_mb: None,
-        nvenc_available: state.nvenc_available,
-        ffmpeg_path: ffmpeg::ffmpeg_path().map(|p| p.to_string_lossy().to_string()),
-    }
+    let settings = state
+        .settings
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    state.supervisor.current_status(&settings)
 }
 
 #[tauri::command]

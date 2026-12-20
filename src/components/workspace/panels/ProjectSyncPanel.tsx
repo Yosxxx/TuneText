@@ -6,8 +6,10 @@ import {
   Link2,
   Loader2,
   Search,
+  Settings2,
   Sparkles,
   Trash2,
+  Video,
   Wand2,
   X,
 } from 'lucide-react'
@@ -28,6 +30,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AI_MODELS, fmtDurationShort, fmtFileSize, KARAOKE_FONTS, LANGUAGES } from '@/lib/format'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { useEditorStore } from '@/store/editorStore'
 import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
@@ -42,6 +45,10 @@ export function ProjectSyncPanel() {
   const updateSequence = useProjectStore((s) => s.updateSequence)
   const updateKaraokeStyle = useProjectStore((s) => s.updateKaraokeStyle)
   const importLyricsText = useProjectStore((s) => s.importLyricsText)
+  const saveActiveProject = useProjectStore((s) => s.saveActiveProject)
+
+  const dirty = useEditorStore((s) => s.dirty)
+  const lineCount = useEditorStore((s) => s.doc?.lines.length ?? 0)
 
   const engineStatus = useJobsStore((s) => s.engineStatus)
   const jobs = useJobsStore((s) => s.jobs)
@@ -49,9 +56,12 @@ export function ProjectSyncPanel() {
   const cancelJob = useJobsStore((s) => s.cancelJob)
 
   const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
+  const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
+  const setExportVideoOpen = useUiStore((s) => s.setExportVideoOpen)
 
   const [model, setModel] = useState<string>(engineStatus.model || 'large-v3-turbo')
   const [device, setDevice] = useState<'cuda' | 'cpu'>('cuda')
+  const [launching, setLaunching] = useState(false)
   const [lrclibQuery, setLrclibQuery] = useState('')
   const [searchingLrclib, setSearchingLrclib] = useState(false)
   const [lrclibResults, setLrclibResults] = useState<LrclibTrack[]>([])
@@ -104,6 +114,75 @@ export function ProjectSyncPanel() {
     setLrclibResults([])
   }
 
+  const handleRunAutoSync = async () => {
+    if (!isTauriRuntime()) {
+      toast.info('AI Auto-Sync requires the native TuneText desktop app.')
+      return
+    }
+    if (!project.media || project.media.missing) {
+      toast.error('Attach or relink source media before running Auto-Sync.')
+      return
+    }
+    if (lineCount === 0) {
+      toast.error('Import or add lyrics first before running Auto-Sync.')
+      return
+    }
+    setLaunching(true)
+    try {
+      if (dirty) {
+        await saveActiveProject('before-action')
+      }
+      const job = await tauriApi.runAutoSync({
+        projectId: project.id,
+        model,
+        language: project.meta.language || 'en',
+        device,
+      })
+      useJobsStore.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }))
+      toast.success(`Auto-Sync started (${model})`)
+    } catch (err) {
+      const msg = String(err)
+      toast.error(msg)
+      if (msg.toLowerCase().includes('python') || msg.toLowerCase().includes('engine')) {
+        setEngineSetupOpen(true)
+      }
+    } finally {
+      setLaunching(false)
+    }
+  }
+
+  const handleSeparateOnly = async () => {
+    if (!isTauriRuntime()) {
+      toast.info('Vocal separation requires the native TuneText desktop app.')
+      return
+    }
+    if (!project.media || project.media.missing) {
+      toast.error('Attach or relink source media before separating vocals.')
+      return
+    }
+    setLaunching(true)
+    try {
+      const job = await tauriApi.separateVocalsOnly(project.id, device)
+      useJobsStore.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }))
+      toast.success('Vocal stem separation started (htdemucs)')
+    } catch (err) {
+      toast.error(String(err))
+    } finally {
+      setLaunching(false)
+    }
+  }
+
+  const handleFreeVram = async () => {
+    if (!isTauriRuntime()) return
+    try {
+      const st = await tauriApi.freeVram()
+      setEngineStatus(st)
+      toast.success('GPU VRAM released')
+    } catch (err) {
+      toast.error(`Failed to release VRAM: ${String(err)}`)
+    }
+  }
+
   return (
     <Tabs defaultValue="sync" className="flex h-full w-full flex-col gap-0 overflow-hidden bg-card">
       <div className="shrink-0 border-b border-border bg-surface-recessed px-2 py-1.5">
@@ -142,18 +221,26 @@ export function ProjectSyncPanel() {
               </div>
               <div className="flex items-center justify-between text-[10px] text-muted-foreground">
                 <span>htdemucs → faster-whisper (int8)</span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={engineStatus.state !== 'warm'}
-                  onClick={() => {
-                    setEngineStatus({ ...engineStatus, state: 'idle', vram_mb: null })
-                    toast.success('VRAM release requested')
-                  }}
-                >
-                  <Trash2 />
-                  Free VRAM
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setEngineSetupOpen(true)}
+                    title="Configure Python .venv / Managed AI Engine"
+                  >
+                    <Settings2 />
+                    Setup
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={engineStatus.state !== 'warm'}
+                    onClick={() => void handleFreeVram()}
+                  >
+                    <Trash2 />
+                    Free VRAM
+                  </Button>
+                </div>
               </div>
             </div>
 
@@ -263,21 +350,17 @@ export function ProjectSyncPanel() {
             <div className="flex flex-col gap-1.5">
               <Button
                 variant="default"
-                onClick={() =>
-                  toast.info(
-                    `Auto-Sync (${model}, ${device.toUpperCase()}) connects to the warm Python worker in Milestone 5.`,
-                  )
-                }
+                disabled={launching || activeJobs.length > 0}
+                onClick={() => void handleRunAutoSync()}
               >
-                <Sparkles />
+                {launching ? <Loader2 className="animate-spin" /> : <Sparkles />}
                 Run Full Auto-Sync
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() =>
-                  toast.info('Vocal stem isolation (htdemucs) connects in Milestone 5.')
-                }
+                disabled={launching || activeJobs.length > 0}
+                onClick={() => void handleSeparateOnly()}
               >
                 <Wand2 />
                 Isolate Vocals Stem Only
@@ -589,6 +672,16 @@ export function ProjectSyncPanel() {
                   className="size-3.5 cursor-pointer accent-playhead"
                 />
               </label>
+
+              <Button
+                variant="default"
+                size="sm"
+                className="mt-1"
+                onClick={() => setExportVideoOpen(true)}
+              >
+                <Video />
+                Export Karaoke Video (.mp4)…
+              </Button>
             </div>
           </div>
         </ScrollArea>

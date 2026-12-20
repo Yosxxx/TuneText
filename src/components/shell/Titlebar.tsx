@@ -22,8 +22,10 @@ import {
   Redo2,
   RotateCcw,
   Save,
+  Settings2,
   Sparkles,
   Undo2,
+  Video,
   X,
   Zap,
 } from 'lucide-react'
@@ -87,6 +89,8 @@ export function Titlebar() {
   const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen)
   const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen)
+  const setExportVideoOpen = useUiStore((s) => s.setExportVideoOpen)
+  const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
 
   const activeBundle = useProjectStore((s) => s.activeBundle)
   const saveLabel = useProjectStore((s) => s.saveLabel)
@@ -304,6 +308,18 @@ export function Titlebar() {
                   ))}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
+              <DropdownMenuItem
+                disabled={!activeBundle}
+                onClick={() => setExportVideoOpen(true)}
+              >
+                <Video />
+                Export Karaoke Video (.mp4)…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => setEngineSetupOpen(true)}>
+                <Settings2 />
+                AI Engine &amp; VRAM Setup…
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 disabled={view === 'home'}
@@ -593,7 +609,11 @@ export function Titlebar() {
         <Tooltip>
           <TooltipTrigger
             render={
-              <div className="hidden items-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2 py-0.5 text-[10px] font-medium text-muted-foreground lg:flex" />
+              <button
+                type="button"
+                onClick={() => setEngineSetupOpen(true)}
+                className="hidden cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-playhead/50 hover:text-foreground lg:flex"
+              />
             }
           >
             <span

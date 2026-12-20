@@ -6,6 +6,7 @@ import {
   Clock,
   Command,
   Compass,
+  Cpu,
   Download,
   FileText,
   History,
@@ -16,12 +17,15 @@ import {
   Magnet,
   Play,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
   Sparkles,
+  Trash2,
   Undo2,
   Upload,
+  Video,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -36,6 +40,7 @@ import { fmtTimeMs } from '@/lib/format'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
+import { useJobsStore } from '@/store/jobsStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
@@ -255,6 +260,62 @@ export function CommandPalette() {
           shortcut: 'K',
           icon: <Sparkles className="size-3.5 text-track-bg" />,
           run: () => ui.toggleKaraokePreview(),
+        },
+        {
+          id: 'action:export-video',
+          group: 'Actions',
+          label: 'Export Karaoke Video (.mp4)…',
+          sublabel: 'Render burned-in karaoke MP4 via NVENC / libx264',
+          icon: <Video className="size-3.5 text-playhead" />,
+          run: () => ui.setExportVideoOpen(true),
+        },
+        {
+          id: 'action:resync-selected',
+          group: 'Actions',
+          label: 'Re-sync Selected Line(s)…',
+          sublabel: 'Warm faster-whisper re-alignment on selected range',
+          icon: <RefreshCw className="size-3.5 text-track-word" />,
+          run: () => {
+            const st = useEditorStore.getState()
+            const lo =
+              st.rangeAnchorIdx !== null && st.rangeEndIdx !== null
+                ? Math.min(st.rangeAnchorIdx, st.rangeEndIdx)
+                : (st.selectedLineIdx ?? 0)
+            const hi =
+              st.rangeAnchorIdx !== null && st.rangeEndIdx !== null
+                ? Math.max(st.rangeAnchorIdx, st.rangeEndIdx)
+                : lo
+            if ((st.doc?.lines.length ?? 0) > 0) {
+              ui.openResyncDialog([lo, hi])
+            } else {
+              toast.info('Import or add lyric lines first.')
+            }
+          },
+        },
+        {
+          id: 'action:engine-setup',
+          group: 'Actions',
+          label: 'AI Engine & VRAM Setup…',
+          sublabel: 'Link .venv, install managed engine, or configure VRAM unload',
+          icon: <Cpu className="size-3.5 text-playhead" />,
+          run: () => ui.setEngineSetupOpen(true),
+        },
+        {
+          id: 'action:free-vram',
+          group: 'Actions',
+          label: 'Free GPU VRAM (Unload Whisper)',
+          sublabel: 'Release warm model memory from GPU immediately',
+          icon: <Trash2 className="size-3.5 text-status-warn" />,
+          run: () => {
+            if (!isTauriRuntime()) return
+            void tauriApi
+              .freeVram()
+              .then((st) => {
+                useJobsStore.getState().setEngineStatus(st)
+                toast.success('GPU VRAM released')
+              })
+              .catch((e) => toast.error(String(e)))
+          },
         },
       )
     }

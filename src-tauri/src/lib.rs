@@ -1,8 +1,9 @@
 pub mod commands;
 pub mod core;
 pub mod state;
+pub mod worker;
 
-use crate::commands::{exports, lrclib, media, projects, setup};
+use crate::commands::{exports, lrclib, media, projects, setup, sync};
 use crate::core::{ffmpeg, media_server, projects as core_projects};
 use crate::state::AppState;
 use std::sync::{Arc, RwLock};
@@ -24,7 +25,10 @@ pub fn run() {
             )
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
 
-            let app_state = AppState::new(settings, media_server_port, nvenc_available);
+            let app_state = AppState::new(settings.clone(), media_server_port, nvenc_available);
+            app_state
+                .supervisor
+                .spawn_idle_watchdog(settings, app.handle().clone());
             app.manage(app_state);
             Ok(())
         })
@@ -53,10 +57,21 @@ pub fn run() {
             media::attach_media,
             media::relink_media,
             media::generate_peaks,
-            // Lyrics import/export & LRCLIB
+            // Lyrics import/export, video render & LRCLIB
             exports::import_lyrics_text,
             exports::export_lyrics_text,
+            exports::export_karaoke_video,
             lrclib::search_lrclib,
+            // Warm AI Worker, Engine Setup & URL Download
+            sync::detect_python_envs,
+            sync::inspect_engine_env,
+            sync::install_worker_packages,
+            sync::setup_managed_engine,
+            sync::free_vram,
+            sync::separate_vocals_only,
+            sync::run_auto_sync,
+            sync::run_resync_range,
+            sync::download_media_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TuneText");

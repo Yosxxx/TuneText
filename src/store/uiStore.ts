@@ -77,6 +77,10 @@ export interface UiStoreState {
   relinkMediaOpen: boolean
   lyricsImportOpen: boolean
   lrclibSearchOpen: boolean
+  resyncOpen: boolean
+  resyncRange: [number, number] | null
+  exportVideoOpen: boolean
+  engineSetupOpen: boolean
   contextMenu: StudioContextMenuState | null
 
   setView: (view: StudioView) => void
@@ -97,6 +101,10 @@ export interface UiStoreState {
   setRelinkMediaOpen: (open: boolean) => void
   setLyricsImportOpen: (open: boolean) => void
   setLrclibSearchOpen: (open: boolean) => void
+  openResyncDialog: (range: [number, number]) => void
+  setResyncOpen: (open: boolean) => void
+  setExportVideoOpen: (open: boolean) => void
+  setEngineSetupOpen: (open: boolean) => void
   openContextMenu: (menu: StudioContextMenuState) => void
   closeContextMenu: () => void
 }
@@ -121,6 +129,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
   relinkMediaOpen: false,
   lyricsImportOpen: false,
   lrclibSearchOpen: false,
+  resyncOpen: false,
+  resyncRange: null,
+  exportVideoOpen: false,
+  engineSetupOpen: false,
   contextMenu: null,
 
   setView: (view) => set({ view }),
@@ -160,6 +172,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setRelinkMediaOpen: (relinkMediaOpen) => set({ relinkMediaOpen }),
   setLyricsImportOpen: (lyricsImportOpen) => set({ lyricsImportOpen }),
   setLrclibSearchOpen: (lrclibSearchOpen) => set({ lrclibSearchOpen }),
+  openResyncDialog: (resyncRange) => set({ resyncRange, resyncOpen: true }),
+  setResyncOpen: (resyncOpen) => set({ resyncOpen }),
+  setExportVideoOpen: (exportVideoOpen) => set({ exportVideoOpen }),
+  setEngineSetupOpen: (engineSetupOpen) => set({ engineSetupOpen }),
   openContextMenu: (contextMenu) => set({ contextMenu }),
   closeContextMenu: () => set({ contextMenu: null }),
 }))

@@ -1,10 +1,13 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Toaster } from 'sonner'
+import { toast, Toaster } from 'sonner'
 import { AudioDelayDialog } from '@/components/dialogs/AudioDelayDialog'
+import { EngineSetupDialog } from '@/components/dialogs/EngineSetupDialog'
+import { ExportVideoDialog } from '@/components/dialogs/ExportVideoDialog'
 import { LrclibSearchDialog } from '@/components/dialogs/LrclibSearchDialog'
 import { LyricsImportDialog } from '@/components/dialogs/LyricsImportDialog'
 import { RelinkMediaDialog } from '@/components/dialogs/RelinkMediaDialog'
+import { ResyncDialog } from '@/components/dialogs/ResyncDialog'
 import { SaveHistoryDialog } from '@/components/dialogs/SaveHistoryDialog'
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog'
 import { HomeScreen } from '@/components/home/HomeScreen'
@@ -17,6 +20,7 @@ import { DockWorkspace } from '@/components/workspace/DockWorkspace'
 import { installStudioShortcuts } from '@/lib/shortcuts'
 import { isTauriRuntime } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
+import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 
@@ -32,6 +36,8 @@ export function App() {
   const dirty = useEditorStore((s) => s.dirty)
   const autosaveMode = useProjectStore((s) => s.autosaveMode)
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null)
+  const jobsMap = useJobsStore((s) => s.jobs)
+  const handledJobsRef = useRef<Set<string>>(new Set())
 
   // Initialize backend listeners, settings, media server port, and project list
   useEffect(() => {
@@ -59,7 +65,10 @@ export function App() {
         ui.shortcutsOpen ||
         ui.relinkMediaOpen ||
         ui.lyricsImportOpen ||
-        ui.lrclibSearchOpen
+        ui.lrclibSearchOpen ||
+        ui.resyncOpen ||
+        ui.exportVideoOpen ||
+        ui.engineSetupOpen
       if (anyModalOpen) return
 
       e.preventDefault()
@@ -100,6 +109,36 @@ export function App() {
       return () => window.clearInterval(interval)
     }
   }, [dirty, autosaveMode, activeProjectId])
+
+  // Auto-reload active project when background sync / separate / download jobs finish
+  useEffect(() => {
+    const activeId = useProjectStore.getState().activeProject?.id
+    if (!activeId) return
+
+    for (const job of Object.values(jobsMap)) {
+      if (job.status === 'running') continue
+      if (handledJobsRef.current.has(job.id)) continue
+      if (!['sync', 'separate', 'download'].includes(job.kind)) continue
+      handledJobsRef.current.add(job.id)
+
+      if (job.status === 'done' && job.project_id === activeId) {
+        void useProjectStore.getState().openProject(activeId)
+        if (job.kind === 'sync') {
+          const sec =
+            typeof job.result?.elapsed_sec === 'number'
+              ? ` in ${job.result.elapsed_sec.toFixed(1)}s`
+              : ''
+          toast.success(`Auto-Sync complete${sec}`)
+        } else if (job.kind === 'separate') {
+          toast.success('Vocals stem isolated and waveform ready')
+        } else if (job.kind === 'download') {
+          toast.success('Media downloaded and attached to project')
+        }
+      } else if (job.status === 'error' && job.project_id === activeId) {
+        toast.error(`${job.kind} failed: ${job.error ?? 'Unknown error'}`)
+      }
+    }
+  }, [jobsMap])
 
   // Re-entrant Tauri close guard: flush dirty project before closing window
   useEffect(() => {
@@ -154,6 +193,9 @@ export function App() {
       <AudioDelayDialog open={audioDelayOpen} onOpenChange={setAudioDelayOpen} />
       <LyricsImportDialog open={lyricsImportOpen} onOpenChange={setLyricsImportOpen} />
       <LrclibSearchDialog open={lrclibSearchOpen} onOpenChange={setLrclibSearchOpen} />
+      <ResyncDialog />
+      <ExportVideoDialog />
+      <EngineSetupDialog />
       <SaveHistoryDialog />
       <RelinkMediaDialog />
       <ShortcutsDialog />

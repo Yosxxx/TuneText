@@ -42,6 +42,7 @@ import {
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { ExtractedTags, LegacyProjectInfo, MediaMode, ProjectSummary } from '@/types/project'
@@ -254,8 +255,20 @@ export function HomeScreen() {
         open={newProjectOpen}
         onOpenChange={setNewProjectOpen}
         onCreate={async (payload) => {
-          const res = await createProject(payload)
-          if (res) setNewProjectOpen(false)
+          const { mediaUrlInput, ...createParams } = payload
+          const res = await createProject(createParams)
+          if (res) {
+            setNewProjectOpen(false)
+            if (mediaUrlInput && isTauriRuntime()) {
+              try {
+                const job = await tauriApi.downloadMediaUrl(res.project.id, mediaUrlInput)
+                useJobsStore.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }))
+                toast.success('Downloading media URL in background…')
+              } catch (err) {
+                toast.error(`URL download failed to start: ${String(err)}`)
+              }
+            }
+          }
         }}
       />
 
@@ -435,9 +448,12 @@ function NewProjectModal({
     meta: { title: string; artist: string; album: string; language: string }
     mediaPath?: string | null
     mediaMode: MediaMode
+    mediaUrlInput?: string | null
   }) => Promise<void>
 }) {
+  const [sourceKind, setSourceKind] = useState<'file' | 'url'>('file')
   const [mediaPath, setMediaPath] = useState<string>('')
+  const [mediaUrlInput, setMediaUrlInput] = useState<string>('')
   const [mediaMode, setMediaMode] = useState<MediaMode>('linked')
   const [extracting, setExtracting] = useState(false)
   const [tags, setTags] = useState<ExtractedTags | null>(null)
@@ -449,7 +465,9 @@ function NewProjectModal({
   const [submitting, setSubmitting] = useState(false)
 
   const reset = () => {
+    setSourceKind('file')
     setMediaPath('')
+    setMediaUrlInput('')
     setMediaMode('linked')
     setTags(null)
     setName('')
@@ -529,8 +547,9 @@ function NewProjectModal({
           album: album.trim(),
           language,
         },
-        mediaPath: mediaPath.trim() || null,
-        mediaMode,
+        mediaPath: sourceKind === 'file' ? mediaPath.trim() || null : null,
+        mediaMode: sourceKind === 'url' ? 'copied' : mediaMode,
+        mediaUrlInput: sourceKind === 'url' ? mediaUrlInput.trim() || null : null,
       })
       reset()
     } finally {
@@ -555,28 +574,71 @@ function NewProjectModal({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-          {/* Media Picker Row */}
+          {/* Media Source Switcher (Local File vs Media URL) */}
           <div className="flex flex-col gap-1.5">
-            <label className="text-[11px] font-medium text-muted-foreground">
-              Source Media (Audio or Video)
-            </label>
-            <div className="flex items-center gap-2">
-              <Input
-                value={mediaPath}
-                onChange={(e) => setMediaPath(e.target.value)}
-                placeholder="No file selected — click Browse…"
-                className="font-timecode flex-1 text-[11px]"
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void handlePickMedia()}
-                disabled={extracting}
-              >
-                {extracting ? <Loader2 className="animate-spin" /> : <FolderOpen />}
-                Browse…
-              </Button>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-medium text-muted-foreground">
+                Source Media (Audio, Video, or URL)
+              </label>
+              <div className="flex items-center rounded border border-border bg-surface-recessed p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setSourceKind('file')}
+                  className={cn(
+                    'rounded px-2 py-0.5 font-medium transition-colors',
+                    sourceKind === 'file'
+                      ? 'bg-secondary text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Local File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourceKind('url')}
+                  className={cn(
+                    'rounded px-2 py-0.5 font-medium transition-colors',
+                    sourceKind === 'url'
+                      ? 'bg-secondary text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Media URL (yt-dlp)
+                </button>
+              </div>
             </div>
+
+            {sourceKind === 'file' ? (
+              <div className="flex items-center gap-2">
+                <Input
+                  value={mediaPath}
+                  onChange={(e) => setMediaPath(e.target.value)}
+                  placeholder="No file selected — click Browse…"
+                  className="font-timecode flex-1 text-[11px]"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => void handlePickMedia()}
+                  disabled={extracting}
+                >
+                  {extracting ? <Loader2 className="animate-spin" /> : <FolderOpen />}
+                  Browse…
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <Input
+                  value={mediaUrlInput}
+                  onChange={(e) => setMediaUrlInput(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=…"
+                  className="font-timecode text-[11px]"
+                />
+                <span className="text-[10px] text-muted-foreground">
+                  Downloads inside the project folder via yt-dlp (up to 1080p MP4 with automatic 403 fallback).
+                </span>
+              </div>
+            )}
 
             {tags && (
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">

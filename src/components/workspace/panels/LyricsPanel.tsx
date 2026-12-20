@@ -9,7 +9,6 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -88,6 +87,7 @@ export function LyricsPanel() {
 
   const openContextMenu = useUiStore((s) => s.openContextMenu)
   const setLyricsImportOpen = useUiStore((s) => s.setLyricsImportOpen)
+  const openResyncDialog = useUiStore((s) => s.openResyncDialog)
 
   const lines = doc?.lines ?? []
 
@@ -225,6 +225,24 @@ export function LyricsPanel() {
             <FileUp />
             Import
           </Button>
+          {selectedLineIdx !== null && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                if (rangeBounds) {
+                  openResyncDialog([rangeBounds.lo, rangeBounds.hi])
+                } else {
+                  openResyncDialog([selectedLineIdx, selectedLineIdx])
+                }
+              }}
+              disabled={!activeProject}
+              title="Re-sync selected line(s) against isolated vocals"
+            >
+              <RefreshCw />
+              Re-sync
+            </Button>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
@@ -281,11 +299,7 @@ export function LyricsPanel() {
             <Button
               size="xs"
               variant="default"
-              onClick={() =>
-                toast.info(
-                  `Warm Re-sync queued for lines ${rangeBounds.lo + 1}–${rangeBounds.hi + 1} (AI worker connects in Milestone 5).`,
-                )
-              }
+              onClick={() => openResyncDialog([rangeBounds.lo, rangeBounds.hi])}
             >
               <RefreshCw />
               Re-sync {rangeBounds.count} Lines
