@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Frontend build
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri build
+src-tauri/target/
+src-tauri/gen/
+
+# Python worker
+worker/.venv/
+worker/__pycache__/
+*.pyc
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
