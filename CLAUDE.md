@@ -1,0 +1,71 @@
+# TuneText
+
+Windows desktop app that times song lyrics. Input: song + words. Output: YAML with start and end for every line and word. It does not make video.
+
+Users are regular lyric makers, not engineers. Prefer removing a choice over adding one.
+
+## Rules from the owner
+
+- NEVER build an exe, installer or release (`tauri build`, `cargo build`). Verify with the commands below only.
+- `C:\Users\Yos\Desktop\LRCLIB SYNC` and `C:\Users\Yos\Desktop\LyricSyncer` are read-only. Never write to them, never reuse their Python environments.
+- No pure black surfaces (`#000`, `#08080A`, `#0B0B0E`). Use the charcoal tokens.
+- Do not bring back: LyricSyncer import, MCP, video export, lyric styling, Word Bank, layout presets, command palette, `.lrc`/`.srt`/`.ass`/`.vtt` export.
+- Dev server is port 1455 (HMR 1456). Port 1420 belongs to another app.
+- Shell is Windows PowerShell 5.1: chain with `;`, no `&&`.
+
+## Commands
+
+| Check | Command |
+| --- | --- |
+| Types | `npm run typecheck` |
+| Frontend tests | `npm test` (one file: `node --test src/lib/__tests__/<name>.test.ts`) |
+| Rust tests | `cargo test --lib` in `src-tauri` |
+| Run live, only when asked | `bun run tauri dev` |
+
+## Words shown to users
+
+Never show model names, GPU/VRAM/CUDA, stems, ports or library names. Quality is Fast / Balanced / Best (`SYNC_QUALITIES` in `src/lib/format.ts`).
+
+| Say | Internal name |
+| --- | --- |
+| Preview, Edit, Sync | panel ids `program`, `inspector`, `sync` |
+| Unplaced word | `_parked` |
+| Pause after word | word with an explicit `end_ms` before the next word ("breath gap") |
+| Set start here | stamp |
+| Background vocal | `role: "bg"` |
+| Timing problem | issue |
+| Song / Vocals / Both | stem mode `mix` / `vocals` / `blend` |
+
+## Map
+
+Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust backend; Python worker.
+
+- `src/store/`: `editorStore` (lyrics, undo, `locked`), `projectStore` (load/save, `applyJobResult`), `playbackStore` (clock), `jobsStore`, `uiStore`
+- `src/lib/syncController.ts`: the only place that starts syncs and reacts to finished jobs
+- `src/lib/exportLyrics.ts`: the only place that exports
+- `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
+- `src/lib/tauri.ts`: every backend call
+- `src/engine/timeline/`: canvas timeline. `src/engine/audio/`: Web Audio
+- `src-tauri/src/core/lyricsfile.rs`: YAML/LRC/TXT parsing and YAML/MD/TXT export
+- `src-tauri/src/core/projects.rs`: project files. `commands/`: Tauri commands. `worker/`: AI install and process
+- `worker/`: Python (vocal separation, alignment, link download)
+
+## Behaviour to keep
+
+- Times are integer milliseconds. Words carry their trailing space, so joined words equal `line.text`.
+- Word end = `end_ms`, else the next placed word's start, else the line end (`getWordEffectiveEnd`). Export always writes `end_ms`.
+- Saving keeps unplaced words as they are. Only export may estimate their times, in the file only, after asking.
+- During a sync the lyrics are locked: every edit path in `editorStore` refuses, and saves are skipped. Playback still works. The result goes in through `replaceDoc`, so Undo restores the old timing.
+- A finished download must not replace lyrics the user edited meanwhile.
+- AI installs only into `%LOCALAPPDATA%\TuneText\engine`, only when the user clicks "Set up AI". It is a multi-gigabyte download: never start it yourself.
+- Old projects still open. Their styling settings are ignored.
+
+## Traps
+
+- Keep `"dragDropEnabled": false` in `tauri.conf.json`, or panel dragging breaks.
+- `DropdownMenuLabel` must be inside `DropdownMenuGroup`, or it crashes.
+- `<SelectValue>` needs its label as children.
+- The timeline and preview draw through refs during playback. Do not add React state that changes every frame.
+- Tests run TypeScript directly in Node: files a test imports need relative imports ending in `.ts`. `uiInteractions` and `storeRegressions` bundle the real app with esbuild instead.
+
+User docs: `docs/USER_GUIDE.md`. File format: `docs/LYRIC_IMPORT_FORMAT.md`. Update them when behaviour changes.
