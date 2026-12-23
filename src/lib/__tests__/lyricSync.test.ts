@@ -1,102 +1,93 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_KARAOKE_STYLE, type Word } from '../../types/lyrics.ts'
-import {
-  computeWordRenderState,
-  sweepToSyncMode,
-  syncModeToSweep,
-} from '../lyricSync.ts'
+import type { EngineStatus, JobInfo } from '../../types/jobs.ts'
+import type { LyricsDoc, Word } from '../../types/lyrics.ts'
+import { getAiStatus } from '../aiStatus.ts'
+import { findUnplacedWords } from '../editOps.ts'
+import { SYNC_QUALITIES, modelForQuality } from '../format.ts'
+import { detectLyricsKind } from '../lyricsKind.ts'
+import { isWordActive } from '../lyricSync.ts'
 
-describe('lyricSync helpers', () => {
-  it('defaults base text color to white (#FFFFFF)', () => {
-    assert.equal(DEFAULT_KARAOKE_STYLE.base_color.toUpperCase(), '#FFFFFF')
-  })
+describe('isWordActive', () => {
+  const word: Word = { text: 'hello ', start_ms: 1000, end_ms: 1500 }
 
-  it('converts bidirectionally between ASS sweep modes and LyricSyncMode', () => {
-    assert.equal(sweepToSyncMode('k'), 'word')
-    assert.equal(sweepToSyncMode('kf'), 'karaoke')
-    assert.equal(syncModeToSweep('word'), 'k')
-    assert.equal(syncModeToSweep('karaoke'), 'kf')
-  })
-
-  describe('computeWordRenderState in highlight-by-word ("word") mode', () => {
-    const word: Word = { text: 'hello ', start_ms: 1000, end_ms: 1500 }
-
-    const cases: Array<{ name: string; clockMs: number; active: boolean; fillPct: number; color: string }> = [
-      { name: 'before word start', clockMs: 999, active: false, fillPct: 0, color: '#FFFFFF' },
-      { name: 'at exact start_ms (inclusive)', clockMs: 1000, active: true, fillPct: 100, color: '#FACC15' },
-      { name: 'mid-duration', clockMs: 1250, active: true, fillPct: 100, color: '#FACC15' },
-      { name: '1ms before end_ms', clockMs: 1499, active: true, fillPct: 100, color: '#FACC15' },
-      { name: 'at exact end_ms (exclusive)', clockMs: 1500, active: false, fillPct: 0, color: '#FFFFFF' },
-      { name: 'after word end', clockMs: 2200, active: false, fillPct: 0, color: '#FFFFFF' },
-    ]
-
-    for (const tc of cases) {
-      it(tc.name, () => {
-        const state = computeWordRenderState(word, 1500, tc.clockMs, 'word', '#FFFFFF', '#FACC15')
-        assert.deepEqual(state, {
-          active: tc.active,
-          fillPct: tc.fillPct,
-          color: tc.color,
-        })
-      })
+  it('is active from the start up to, but not including, the end', () => {
+    for (const [clockMs, active] of [
+      [999, false],
+      [1000, true],
+      [1499, true],
+      [1500, false],
+      [Number.NaN, false],
+    ] as const) {
+      assert.equal(isWordActive(word, 1500, clockMs), active, `at ${clockMs}`)
     }
   })
 
-  describe('computeWordRenderState in progressive ("karaoke") mode', () => {
-    const word: Word = { text: 'world', start_ms: 2000, end_ms: 2400 }
+  it('never highlights a word that has no time yet', () => {
+    assert.equal(isWordActive({ ...word, _parked: true }, 1500, 1200), false)
+  })
+})
 
-    it('fills progressively from 0% to 100% across [start_ms, end_ms]', () => {
-      const before = computeWordRenderState(word, 2400, 1800, 'karaoke', '#FFFFFF', '#FACC15')
-      assert.equal(before.active, false)
-      assert.equal(before.fillPct, 0)
-      assert.equal(before.color, '#FFFFFF')
-
-      const start = computeWordRenderState(word, 2400, 2000, 'karaoke', '#FFFFFF', '#FACC15')
-      assert.equal(start.active, true)
-      assert.equal(start.fillPct, 0)
-
-      const quarter = computeWordRenderState(word, 2400, 2100, 'karaoke', '#FFFFFF', '#FACC15')
-      assert.equal(quarter.active, true)
-      assert.equal(quarter.fillPct, 25)
-      assert.equal(quarter.color, '#FACC15')
-
-      const half = computeWordRenderState(word, 2400, 2200, 'karaoke', '#FFFFFF', '#FACC15')
-      assert.equal(half.active, true)
-      assert.equal(half.fillPct, 50)
-
-      const after = computeWordRenderState(word, 2400, 2600, 'karaoke', '#FFFFFF', '#FACC15')
-      assert.equal(after.active, false)
-      assert.equal(after.fillPct, 100)
-      assert.equal(after.color, '#FACC15')
-    })
-
-    it('handles zero-duration and non-finite inputs safely', () => {
-      const zeroDur = computeWordRenderState(
-        { text: 'hi', start_ms: 1000 },
-        1000,
-        1000,
-        'karaoke',
-        '#FFFFFF',
-        '#FACC15',
-      )
-      assert.equal(Number.isFinite(zeroDur.fillPct), true)
-      assert.equal(zeroDur.fillPct, 0)
-
-      const nonFinite = computeWordRenderState(word, 2400, Number.NaN, 'word', '#FFFFFF', '#FACC15')
-      assert.deepEqual(nonFinite, { active: false, fillPct: 0, color: '#FFFFFF' })
-    })
+describe('detectLyricsKind', () => {
+  it('trusts a YAML file name', () => {
+    assert.equal(detectLyricsKind('anything', 'Song.YAML'), 'yaml')
+    assert.equal(detectLyricsKind('anything', 'song.yml'), 'yaml')
   })
 
-  it('keeps _parked words permanently inactive with 0% fill in both modes', () => {
-    const parked: Word = { text: 'parked', start_ms: 1000, _parked: true }
-    assert.deepEqual(
-      computeWordRenderState(parked, 2000, 1500, 'word', '#FFFFFF', '#FACC15'),
-      { active: false, fillPct: 0, color: '#FFFFFF' },
+  it('recognises pasted timed lyrics by their content', () => {
+    assert.equal(detectLyricsKind('[ar:Someone]\n[00:12.40]Hello world'), 'lrc')
+    assert.equal(
+      detectLyricsKind('version: "1.0"\nlines:\n  - text: Hello\n    start_ms: 100\n    end_ms: 900\n'),
+      'yaml',
     )
+  })
+
+  it('treats everything else as plain words, even with brackets or the word "lines"', () => {
+    assert.equal(detectLyricsKind('[Chorus]\nHello world'), 'txt')
+    assert.equal(detectLyricsKind('lines:\nthat I wrote for you'), 'txt')
+    assert.equal(detectLyricsKind('Hello world', 'song.txt'), 'txt')
+  })
+})
+
+describe('sync quality', () => {
+  it('offers Fast, Balanced and Best without naming a model to the user', () => {
+    assert.deepEqual(SYNC_QUALITIES.map((q) => q.label), ['Fast', 'Balanced', 'Best'])
+    for (const q of SYNC_QUALITIES) {
+      assert.doesNotMatch(`${q.label} ${q.hint}`, /whisper|large|small|medium|turbo|v3/i)
+    }
     assert.deepEqual(
-      computeWordRenderState(parked, 2000, 1500, 'karaoke', '#FFFFFF', '#FACC15'),
-      { active: false, fillPct: 0, color: '#FFFFFF' },
+      SYNC_QUALITIES.map((q) => modelForQuality(q.id)),
+      ['small', 'large-v3-turbo', 'large-v3'],
     )
+  })
+})
+
+describe('getAiStatus', () => {
+  const engine = (state: string) => ({ state }) as unknown as EngineStatus
+  const setupJob = { id: 's', kind: 'setup', status: 'running' } as unknown as JobInfo
+
+  it('reduces every engine state to ready, working or setup', () => {
+    assert.equal(getAiStatus(engine('unconfigured'), {}), 'setup')
+    assert.equal(getAiStatus(engine('idle'), {}), 'ready')
+    assert.equal(getAiStatus(engine('busy'), {}), 'working')
+    assert.equal(getAiStatus(engine('loading'), {}), 'working')
+    assert.equal(getAiStatus(engine('unconfigured'), { s: setupJob }), 'working')
+  })
+})
+
+describe('findUnplacedWords', () => {
+  it('lists every word without a time, in song order', () => {
+    const doc = {
+      lines: [
+        { text: 'a b', start_ms: 0, end_ms: 1000, words: [{ text: 'a ', start_ms: 0 }, { text: 'b', start_ms: 0, _parked: true }] },
+        { text: 'c', start_ms: 1000, end_ms: 2000 },
+        { text: 'd', start_ms: 2000, end_ms: 3000, words: [{ text: 'd', start_ms: 0, _parked: true }] },
+      ],
+    } as unknown as LyricsDoc
+    assert.deepEqual(findUnplacedWords(doc), [
+      { lineIdx: 0, wordIdx: 1 },
+      { lineIdx: 2, wordIdx: 0 },
+    ])
+    assert.deepEqual(findUnplacedWords(null), [])
   })
 })

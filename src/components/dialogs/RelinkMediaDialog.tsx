@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { isTauriRuntime } from '@/lib/tauri'
+import { cn } from '@/lib/utils'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 
@@ -23,6 +24,7 @@ export function RelinkMediaDialog() {
   const relinkMedia = useProjectStore((s) => s.relinkMedia)
 
   const originalPath = activeProject?.media?.path ?? ''
+  const missing = Boolean(activeProject?.media?.missing)
   const [newPath, setNewPath] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -34,13 +36,13 @@ export function RelinkMediaDialog() {
 
   const handleBrowse = async () => {
     if (!isTauriRuntime()) {
-      toast.info('Native file picker requires the Tauri desktop runtime.')
+      toast.info('Choosing files works in the TuneText desktop app.')
       return
     }
     try {
       const selected = await openDialog({
         multiple: false,
-        title: 'Locate Missing Audio or Video File',
+        title: 'Choose the song or video',
         filters: [
           {
             name: 'Audio & Video Media',
@@ -51,7 +53,7 @@ export function RelinkMediaDialog() {
       if (!selected || Array.isArray(selected)) return
       setNewPath(selected)
     } catch (err) {
-      toast.error(`File picker failed: ${String(err)}`)
+      toast.error(`Could not open the file picker: ${String(err)}`)
     }
   }
 
@@ -59,11 +61,11 @@ export function RelinkMediaDialog() {
     e.preventDefault()
     const trimmed = newPath.trim()
     if (!trimmed) {
-      toast.error('Enter or browse to a valid media file path.')
+      toast.error('Choose a file first.')
       return
     }
     if (!isTauriRuntime()) {
-      toast.info('Relinking media requires the native Tauri desktop runtime.')
+      toast.info('Choosing files works in the TuneText desktop app.')
       setOpen(false)
       return
     }
@@ -80,34 +82,40 @@ export function RelinkMediaDialog() {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <AlertTriangle className="size-4 text-status-warn" />
-            Relink Source Media
+            {missing ? (
+              <AlertTriangle className="size-4 text-status-warn" />
+            ) : (
+              <Link2 className="size-4 text-playhead" />
+            )}
+            {missing ? 'Song file not found' : 'Choose song file'}
           </DialogTitle>
           <DialogDescription>
-            The linked audio or video file for this project could not be found at its expected location.
+            {missing
+              ? 'It may have been moved or renamed. Show TuneText where it is now.'
+              : 'Pick the song or video for this project.'}
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-1 rounded-md border border-border bg-surface-recessed p-3">
             <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Missing Original Path
+              {missing ? 'It used to be here' : 'Current file'}
             </span>
-            <div className="font-timecode break-all text-[11px] text-status-warn">
-              {originalPath || 'No media path recorded'}
+            <div className={cn('font-timecode break-all text-[11px]', missing && 'text-status-warn')}>
+              {originalPath || 'None'}
             </div>
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="relink-media-path" className="text-[11px] font-medium text-muted-foreground">
-              New Media File Path
+              New file
             </label>
             <div className="flex items-center gap-2">
               <Input
                 id="relink-media-path"
                 value={newPath}
                 onChange={(e) => setNewPath(e.target.value)}
-                placeholder="Select replacement audio or video file…"
+                placeholder="No file chosen"
                 className="font-timecode flex-1 text-[11px]"
               />
               <Button type="button" variant="secondary" onClick={() => void handleBrowse()}>
@@ -123,7 +131,7 @@ export function RelinkMediaDialog() {
             </Button>
             <Button type="submit" disabled={submitting || !newPath.trim()}>
               {submitting ? <Loader2 className="animate-spin" /> : <Link2 />}
-              Relink Media
+              Use this file
             </Button>
           </DialogFooter>
         </form>

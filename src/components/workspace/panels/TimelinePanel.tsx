@@ -55,12 +55,12 @@ export function TimelinePanel() {
     sub?: string
     dotClass: string
   }> = [
-    { key: 'ruler', label: 'Ruler', dotClass: 'bg-playhead' },
-    { key: 'audio', label: 'Mix Audio', dotClass: 'bg-wave-audio' },
-    { key: 'vocals', label: 'Vocals', sub: hasVocals ? 'Stem' : 'Idle', dotClass: 'bg-wave-vocals' },
-    { key: 'lines', label: 'Lines', sub: 'A/B', dotClass: 'bg-track-lead' },
+    { key: 'ruler', label: 'Time', dotClass: 'bg-playhead' },
+    { key: 'audio', label: 'Song', dotClass: 'bg-wave-audio' },
+    { key: 'vocals', label: 'Vocals', sub: hasVocals ? undefined : 'After sync', dotClass: 'bg-wave-vocals' },
+    { key: 'lines', label: 'Lines', dotClass: 'bg-track-lead' },
     { key: 'words', label: 'Words', dotClass: 'bg-track-word' },
-    { key: 'parked', label: 'Parked', dotClass: 'bg-track-parked' },
+    { key: 'parked', label: 'Unplaced', dotClass: 'bg-track-parked' },
   ]
 
   return (

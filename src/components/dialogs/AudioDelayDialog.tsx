@@ -56,7 +56,6 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
   const [beatPulse, setBeatPulse] = useState(false)
   const [tapFlash, setTapFlash] = useState(false)
   const [tapOffsets, setTapOffsets] = useState<number[]>([])
-  const [lastTapMs, setLastTapMs] = useState<number | null>(null)
 
   const beatTimesRef = useRef<number[]>([])
   const beatCountRef = useRef(0)
@@ -79,7 +78,6 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
 
   const resetTaps = useCallback(() => {
     setTapOffsets([])
-    setLastTapMs(null)
   }, [])
 
   // Load persisted AppSettings on dialog open; tear down metronome on close
@@ -197,9 +195,6 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
       setTapFlash(false)
     }, 120)
 
-    const roundedTap = clampDelayMs(rawOffset)
-    setLastTapMs(roundedTap)
-
     setTapOffsets((prev) => {
       const next = [...prev, rawOffset].slice(-MAX_TAPS_KEPT)
       const median = clampDelayMs(computeMedian(next))
@@ -236,7 +231,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
     usePlaybackStore.getState().setAudioDelayMs(finalMs)
 
     if (!isTauriRuntime()) {
-      toast.success(`Audio stamping offset set to ${finalMs} ms (preview mode)`)
+      toast.success(`Audio delay set to ${finalMs} ms`)
       onOpenChange(false)
       return
     }
@@ -248,10 +243,10 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
         ...baseSettings,
         latency_ms: finalMs,
       })
-      toast.success(`Saved audio stamping offset (${finalMs} ms)`)
+      toast.success(`Audio delay set to ${finalMs} ms`)
       onOpenChange(false)
     } catch (err) {
-      toast.error(`Failed to save audio latency setting: ${String(err)}`)
+      toast.error(`Could not save the audio delay: ${String(err)}`)
     } finally {
       setSaving(false)
     }
@@ -263,10 +258,10 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Clock className="size-4 text-playhead" />
-            Audio Stamping Delay Calibration
+            Fix audio delay
           </DialogTitle>
           <DialogDescription>
-            Compensate for speaker, Bluetooth, or perceptual reaction delay when stamping words with{' '}
+            Speakers and Bluetooth headphones play sound a little late. Fix that here so words land on time when you press{' '}
             <kbd className="rounded border border-border bg-surface-recessed px-1 py-0.5 font-timecode text-[10px] text-foreground">
               T
             </kbd>
@@ -280,7 +275,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Volume2 className="size-3.5 text-wave-audio" />
-                <span className="text-xs font-medium text-foreground">Tap-to-Beat Wizard</span>
+                <span className="text-xs font-medium text-foreground">Tap along</span>
                 <Badge variant="outline" className="font-timecode text-[10px]">
                   80 BPM
                 </Badge>
@@ -293,7 +288,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
                     variant="ghost"
                     size="xs"
                     onClick={resetTaps}
-                    title="Clear recorded taps"
+                    title="Start over"
                   >
                     <RotateCcw className="size-3" />
                     Reset
@@ -308,12 +303,12 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
                   {calibrating ? (
                     <>
                       <Square className="size-3" />
-                      Stop Click
+                      Stop
                     </>
                   ) : (
                     <>
                       <Play className="size-3" />
-                      Start Click
+                      Start
                     </>
                   )}
                 </Button>
@@ -364,13 +359,13 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
               <Hand className={cn('size-4', calibrating ? 'text-playhead' : 'text-muted-foreground')} />
               <span className="text-xs font-medium">
                 {calibrating
-                  ? 'Tap here or press Space on each audible click'
-                  : 'Press Start Click to begin tap calibration'}
+                  ? 'Tap here or press Space on every click you hear'
+                  : 'Press Start, then tap along with the clicks'}
               </span>
               <span className="font-timecode text-[10px] text-muted-foreground">
                 {tapOffsets.length > 0
-                  ? `${tapOffsets.length} ${tapOffsets.length === 1 ? 'tap' : 'taps'} · last ${lastTapMs ?? 0} ms · median ${delayMs} ms`
-                  : 'Median of your taps sets the latency offset automatically'}
+                  ? `${tapOffsets.length} ${tapOffsets.length === 1 ? 'tap' : 'taps'} · delay ${delayMs} ms`
+                  : 'Your taps set the delay for you'}
               </span>
             </button>
           </div>
@@ -379,7 +374,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
           <div className="flex flex-col gap-2.5 rounded-md border border-border bg-surface-recessed p-3.5">
             <div className="flex items-center justify-between gap-3">
               <label htmlFor="audio-delay-ms-input" className="text-xs font-medium text-foreground">
-                Latency Compensation
+                Delay
               </label>
               <div className="flex items-center gap-1.5">
                 <Input
@@ -403,7 +398,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
 
             <input
               type="range"
-              aria-label="Latency compensation slider"
+              aria-label="Delay slider"
               min={0}
               max={1000}
               step={1}
@@ -418,7 +413,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
             />
 
             <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span className="text-[10px] text-muted-foreground">Quick presets:</span>
+              <span className="text-[10px] text-muted-foreground">Common values:</span>
               <div className="flex items-center gap-1">
                 {QUICK_PRESETS.map((preset) => (
                   <Button

@@ -91,47 +91,20 @@ export const LANGUAGES: ReadonlyArray<[code: string, name: string]> = [
   ['vi', 'Vietnamese'],
 ]
 
-export const AI_MODELS = [
-  {
-    value: 'large-v3-turbo',
-    label: 'large-v3-turbo (int8 CUDA · Recommended)',
-    vramHint: '~1.8 GB VRAM',
-  },
-  {
-    value: 'large-v3',
-    label: 'large-v3 (Best accuracy · High VRAM)',
-    vramHint: '~3.2 GB VRAM',
-  },
-  {
-    value: 'medium',
-    label: 'medium (Balanced)',
-    vramHint: '~1.3 GB VRAM',
-  },
-  {
-    value: 'small',
-    label: 'small (Fast / Low VRAM)',
-    vramHint: '~0.7 GB VRAM',
-  },
-] as const
+export type SyncQuality = 'fast' | 'balanced' | 'best'
 
-/** Curated studio-grade lyric typography fonts (readable, clean, video-safe). */
-export const KARAOKE_FONTS = [
-  'Inter',
-  'Plus Jakarta Sans',
-  'DM Sans',
-  'Montserrat',
-  'Poppins',
-  'Noto Sans',
-  'Playfair Display',
-] as const
+/** What the user picks. `model` is only sent to the AI worker and must never be shown. */
+export const SYNC_QUALITIES: ReadonlyArray<{
+  id: SyncQuality
+  label: string
+  hint: string
+  model: string
+}> = [
+  { id: 'fast', label: 'Fast', hint: 'Quickest, a little less exact', model: 'small' },
+  { id: 'balanced', label: 'Balanced', hint: 'Good for most songs', model: 'large-v3-turbo' },
+  { id: 'best', label: 'Best', hint: 'Slowest, most exact', model: 'large-v3' },
+]
 
-const SERIF_LYRIC_FONTS = new Set<string>(['Playfair Display'])
-
-/** Build a clean CSS font-family stack for live lyric preview. */
-export function lyricFontCss(fontFamily?: string | null): string {
-  const clean = (fontFamily ?? '').trim() || 'Inter'
-  if (SERIF_LYRIC_FONTS.has(clean)) {
-    return `"${clean}", Georgia, "Times New Roman", serif`
-  }
-  return `"${clean}", "Inter", "Segoe UI", system-ui, sans-serif`
+export function modelForQuality(quality: SyncQuality): string {
+  return (SYNC_QUALITIES.find((q) => q.id === quality) ?? SYNC_QUALITIES[1]).model
 }

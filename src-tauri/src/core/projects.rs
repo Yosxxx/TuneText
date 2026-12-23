@@ -1,4 +1,3 @@
-use crate::core::ass::KaraokeStyle;
 use crate::core::lyricsfile::{self, LyricsDoc, SongMeta};
 use crate::core::tags::{self, MediaKind};
 use regex::Regex;
@@ -24,63 +23,6 @@ pub enum MediaMode {
 impl Default for MediaMode {
     fn default() -> Self {
         Self::Linked
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AudioBgStyle {
-    BlurredArt,
-    DarkCard,
-    Solid,
-}
-
-impl Default for AudioBgStyle {
-    fn default() -> Self {
-        Self::BlurredArt
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SequenceFit {
-    Contain,
-    Cover,
-}
-
-impl Default for SequenceFit {
-    fn default() -> Self {
-        Self::Contain
-    }
-}
-
-fn default_preset() -> String {
-    "match".to_string()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SequenceConfig {
-    #[serde(default = "default_preset")]
-    pub preset: String,
-    #[serde(default)]
-    pub width: Option<u32>,
-    #[serde(default)]
-    pub height: Option<u32>,
-    #[serde(default)]
-    pub fit: SequenceFit,
-    #[serde(default)]
-    pub audio_bg_style: AudioBgStyle,
-}
-
-impl Default for SequenceConfig {
-    fn default() -> Self {
-        Self {
-            preset: default_preset(),
-            width: None,
-            height: None,
-            fit: SequenceFit::Contain,
-            audio_bg_style: AudioBgStyle::BlurredArt,
-        }
     }
 }
 
@@ -119,10 +61,6 @@ pub struct Project {
     pub media: Option<MediaInfo>,
     #[serde(default)]
     pub meta: SongMeta,
-    #[serde(default)]
-    pub sequence: SequenceConfig,
-    #[serde(default)]
-    pub karaoke_style: KaraokeStyle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,40 +117,10 @@ pub struct AppSettings {
     pub workspace_dir: String,
     #[serde(default)]
     pub default_media_mode: MediaMode,
-    #[serde(default = "default_python_env_mode")]
-    pub python_env_mode: String,
-    #[serde(default)]
-    pub linked_python_path: String,
     #[serde(default)]
     pub latency_ms: i32,
     #[serde(default)]
     pub autosave_mode: AutosaveMode,
-    #[serde(default = "default_true")]
-    pub prefer_nvenc: bool,
-    #[serde(default = "default_vram_idle")]
-    pub vram_idle_unload_sec: u32,
-}
-
-fn default_python_env_mode() -> String {
-    "linked".to_string()
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_vram_idle() -> u32 {
-    300
-}
-
-fn detect_existing_python_venv() -> String {
-    let candidates = [r"C:\Users\Yos\Desktop\LRCLIB SYNC\.venv\Scripts\python.exe"];
-    for c in candidates {
-        if Path::new(c).is_file() {
-            return c.to_string();
-        }
-    }
-    String::new()
 }
 
 fn default_workspace_dir() -> PathBuf {
@@ -226,12 +134,8 @@ impl Default for AppSettings {
         Self {
             workspace_dir: default_workspace_dir().to_string_lossy().to_string(),
             default_media_mode: MediaMode::Linked,
-            python_env_mode: "linked".to_string(),
-            linked_python_path: detect_existing_python_venv(),
             latency_ms: 0,
             autosave_mode: AutosaveMode::Minutes(5),
-            prefer_nvenc: true,
-            vram_idle_unload_sec: 300,
         }
     }
 }
@@ -314,10 +218,6 @@ pub struct SaveProjectParams {
     pub doc: Option<LyricsDoc>,
     #[serde(default)]
     pub meta: Option<SongMeta>,
-    #[serde(default)]
-    pub sequence: Option<SequenceConfig>,
-    #[serde(rename = "karaokeStyle", default)]
-    pub karaoke_style: Option<KaraokeStyle>,
     #[serde(default)]
     pub synced: Option<bool>,
     #[serde(default)]
@@ -505,7 +405,7 @@ impl WorkspaceStore {
             let _ = std::fs::copy(&lyrics_path, &bak_path);
         }
 
-        let yaml_str = lyricsfile::dump_yaml(doc, false)?;
+        let yaml_str = lyricsfile::dump_yaml(doc)?;
         std::fs::write(&lyrics_path, yaml_str.as_bytes())
             .map_err(|e| format!("Failed to write {LYRICS_FILENAME}: {e}"))?;
 
@@ -668,8 +568,6 @@ impl WorkspaceStore {
         let dir = self.root.join(&pid);
         std::fs::create_dir_all(dir.join("work"))
             .map_err(|e| format!("Failed to create work dir: {e}"))?;
-        std::fs::create_dir_all(dir.join("exports"))
-            .map_err(|e| format!("Failed to create exports dir: {e}"))?;
         std::fs::create_dir_all(dir.join("history"))
             .map_err(|e| format!("Failed to create history dir: {e}"))?;
 
@@ -682,8 +580,6 @@ impl WorkspaceStore {
             synced: false,
             media: None,
             meta: params.meta.into_song_meta(),
-            sequence: SequenceConfig::default(),
-            karaoke_style: KaraokeStyle::default(),
         };
 
         let json = serde_json::to_string_pretty(&proj)
@@ -708,12 +604,6 @@ impl WorkspaceStore {
 
         if let Some(meta) = params.meta {
             proj.meta = meta;
-        }
-        if let Some(seq) = params.sequence {
-            proj.sequence = seq;
-        }
-        if let Some(style) = params.karaoke_style {
-            proj.karaoke_style = style;
         }
         if let Some(synced) = params.synced {
             proj.synced = synced;
@@ -953,8 +843,6 @@ mod tests {
                 project_id: pid.clone(),
                 doc: Some(doc_v1.clone()),
                 meta: None,
-                sequence: None,
-                karaoke_style: None,
                 synced: None,
                 reason: Some("manual".to_string()),
             })
@@ -966,8 +854,6 @@ mod tests {
                 project_id: pid.clone(),
                 doc: Some(doc_v1.clone()),
                 meta: None,
-                sequence: None,
-                karaoke_style: None,
                 synced: None,
                 reason: Some("autosave".to_string()),
             })
@@ -981,8 +867,6 @@ mod tests {
                 project_id: pid.clone(),
                 doc: Some(doc_v2.clone()),
                 meta: None,
-                sequence: None,
-                karaoke_style: None,
                 synced: None,
                 reason: Some("manual".to_string()),
             })
@@ -1011,6 +895,25 @@ mod tests {
         std::fs::remove_file(&fake_mp3).unwrap();
         let loaded = store.get_project(&pid, 12345).unwrap();
         assert_eq!(loaded.project.media.as_ref().unwrap().missing, Some(true));
+    }
+
+    #[test]
+    fn older_projects_and_settings_with_removed_fields_still_load() {
+        let project: Project = serde_json::from_str(
+            r##"{"id":"a","name":"Old","created":1,"modified":2,
+                "sequence":{"preset":"16:9","width":1920,"height":1080,"fit":"cover"},
+                "karaoke_style":{"sweep":"kf","font_family":"Inter","active_color":"#FACC15"}}"##,
+        )
+        .unwrap();
+        assert_eq!(project.name, "Old");
+
+        let settings: AppSettings = serde_json::from_str(
+            r#"{"workspace_dir":"W","python_env_mode":"linked","linked_python_path":"P",
+                "prefer_nvenc":true,"vram_idle_unload_sec":0,"latency_ms":40}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.latency_ms, 40);
+        assert!(!serde_json::to_string(&settings).unwrap().contains("linked_python_path"));
     }
 
     #[test]

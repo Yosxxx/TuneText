@@ -8,21 +8,15 @@ pub struct AppState {
     pub jobs: Arc<JobManager>,
     pub supervisor: Arc<WorkerSupervisor>,
     pub media_server_port: u16,
-    pub nvenc_available: bool,
 }
 
 impl AppState {
-    pub fn new(
-        settings: Arc<RwLock<AppSettings>>,
-        media_server_port: u16,
-        nvenc_available: bool,
-    ) -> Self {
+    pub fn new(settings: Arc<RwLock<AppSettings>>, media_server_port: u16) -> Self {
         Self {
             settings,
             jobs: Arc::new(JobManager::new()),
-            supervisor: Arc::new(WorkerSupervisor::new(nvenc_available)),
+            supervisor: Arc::new(WorkerSupervisor::new()),
             media_server_port,
-            nvenc_available,
         }
     }
 

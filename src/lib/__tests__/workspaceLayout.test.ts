@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DOCK_STORAGE_KEY,
-  LEGACY_DOCK_STORAGE_KEY,
+  LEGACY_DOCK_STORAGE_KEYS,
   PANEL_META,
   REQUIRED_PANELS,
   migrateOrResetLayout,
@@ -27,18 +27,17 @@ function makeValidLayout(panelIds: readonly StudioPanelId[] = REQUIRED_PANELS): 
 }
 
 describe('workspaceLayout', () => {
-  it('uses bumped dock storage key and includes all 7 required panels including standalone tools', () => {
-    assert.equal(DOCK_STORAGE_KEY, 'tunetext.dock.v2')
-    assert.equal(LEGACY_DOCK_STORAGE_KEY, 'tunetext.dock.v1')
-    assert.equal(REQUIRED_PANELS.length, 7)
+  it('uses bumped dock storage key and includes all 6 panels', () => {
+    assert.equal(DOCK_STORAGE_KEY, 'tunetext.dock.v3')
+    assert.deepEqual([...LEGACY_DOCK_STORAGE_KEYS], ['tunetext.dock.v1', 'tunetext.dock.v2'])
+    assert.equal(REQUIRED_PANELS.length, 6)
     assert.deepEqual(new Set(REQUIRED_PANELS), new Set([
       'program',
       'timeline',
       'tools',
       'lyrics',
-      'wordbank',
       'inspector',
-      'projectSync',
+      'sync',
     ]))
   })
 
@@ -50,7 +49,10 @@ describe('workspaceLayout', () => {
       assert.ok(meta.minWidth > 0)
       assert.ok(meta.minHeight > 0)
     }
-    assert.equal(PANEL_META.tools.title, 'Tools')
+    assert.deepEqual(
+      REQUIRED_PANELS.map((id) => PANEL_META[id].title),
+      ['Preview', 'Timeline', 'Tools', 'Lyrics', 'Edit', 'Sync'],
+    )
   })
 
   it('validates complete serialized dockview layouts and rejects malformed or incomplete ones', () => {
@@ -65,7 +67,7 @@ describe('workspaceLayout', () => {
     assert.equal(validateSerializedLayout(missingTools), false)
   })
 
-  it('migrateOrResetLayout accepts valid v2 layouts and resets missing-tools, v1-shaped, or corrupt layouts', () => {
+  it('migrateOrResetLayout accepts valid layouts and resets missing-tools, v1-shaped, or corrupt layouts', () => {
     const valid = makeValidLayout()
     const okResult = migrateOrResetLayout(JSON.stringify(valid))
     assert.equal(okResult.valid, true)

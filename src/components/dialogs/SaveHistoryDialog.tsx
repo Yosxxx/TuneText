@@ -27,6 +27,15 @@ function fmtSnapshotTimestamp(ts: number): string {
   })
 }
 
+const REASON_LABELS: Record<string, string> = {
+  manual: 'You saved',
+  autosave: 'Autosaved',
+  exit: 'Closed the app',
+  switch: 'Closed the project',
+  import: 'Added lyrics',
+  'before-action': 'Before a sync or import',
+}
+
 export function SaveHistoryDialog() {
   const open = useUiStore((s) => s.saveHistoryOpen)
   const setOpen = useUiStore((s) => s.setSaveHistoryOpen)
@@ -67,10 +76,10 @@ export function SaveHistoryDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <History className="size-4 text-wave-vocals" />
-            Save History &amp; Snapshots
+            Save history
           </DialogTitle>
           <DialogDescription>
-            SHA-256 deduplicated YAML snapshots recorded on manual saves, autosaves, and critical actions.
+            Go back to an earlier version of your lyrics.
           </DialogDescription>
         </DialogHeader>
 
@@ -78,18 +87,18 @@ export function SaveHistoryDialog() {
           {!isTauriRuntime() ? (
             <div className="flex flex-col items-center justify-center gap-1.5 py-12 text-center text-xs text-muted-foreground">
               <History className="size-5 opacity-60" />
-              <span>Save snapshot history is available in the native Tauri desktop runtime.</span>
+              <span>Save history works in the TuneText desktop app.</span>
             </div>
           ) : loading ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
-              Loading snapshots…
+              Loading…
             </div>
           ) : saveHistory.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-1 py-12 text-center text-xs text-muted-foreground">
-              <span>No saved snapshots recorded for this project yet.</span>
+              <span>No earlier versions yet.</span>
               <span className="text-[11px] opacity-75">
-                Press Ctrl+S to record your first snapshot.
+                Press Ctrl+S to save one.
               </span>
             </div>
           ) : (
@@ -119,7 +128,7 @@ export function SaveHistoryDialog() {
                                 : 'secondary'
                           }
                         >
-                          {entry.reason}
+                          {REASON_LABELS[entry.reason] ?? 'Saved'}
                         </Badge>
                       </div>
 
@@ -128,11 +137,6 @@ export function SaveHistoryDialog() {
                           {entry.lines} {entry.lines === 1 ? 'line' : 'lines'} · {entry.words}{' '}
                           {entry.words === 1 ? 'word' : 'words'}
                         </span>
-                        {hash && (
-                          <span className="rounded border border-border bg-card px-1 py-px text-foreground/80">
-                            #{hash.slice(0, 8)}
-                          </span>
-                        )}
                       </div>
                     </div>
 

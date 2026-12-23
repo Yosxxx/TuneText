@@ -1,7 +1,6 @@
 use crate::core::ffmpeg;
 use crate::core::jobs::{EngineState, EngineStatus};
 use crate::core::logger;
-use crate::core::projects::AppSettings;
 use crate::worker::bootstrap;
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -37,31 +36,31 @@ pub struct WorkerProgress {
 
 /// Manages the persistent warm Python AI sidecar process over JSON-Lines stdio RPC,
 /// tracking GPU VRAM state and enforcing idle auto-unload.
+/// GPU memory is released after this long without AI work.
+const IDLE_UNLOAD: Duration = Duration::from_secs(300);
+
 pub struct WorkerSupervisor {
     proc: Arc<Mutex<Option<RunningProcess>>>,
     status: Arc<RwLock<EngineStatus>>,
-    nvenc_available: bool,
 }
 
 impl WorkerSupervisor {
-    pub fn new(nvenc_available: bool) -> Self {
+    pub fn new() -> Self {
         let initial = EngineStatus {
             state: EngineState::Idle,
             device: "auto".to_string(),
             model: None,
             vram_mb: None,
-            nvenc_available,
             ffmpeg_path: ffmpeg::ffmpeg_path().map(|p| p.to_string_lossy().to_string()),
         };
 
         Self {
             proc: Arc::new(Mutex::new(None)),
             status: Arc::new(RwLock::new(initial)),
-            nvenc_available,
         }
     }
 
-    pub fn current_status(&self, settings: &AppSettings) -> EngineStatus {
+    pub fn current_status(&self) -> EngineStatus {
         let mut st = self
             .status
             .read()
@@ -71,11 +70,10 @@ impl WorkerSupervisor {
                 device: "auto".to_string(),
                 model: None,
                 vram_mb: None,
-                nvenc_available: self.nvenc_available,
                 ffmpeg_path: ffmpeg::ffmpeg_path().map(|p| p.to_string_lossy().to_string()),
             });
 
-        if st.state == EngineState::Idle && bootstrap::resolve_active_python(settings).is_err() {
+        if st.state == EngineState::Idle && bootstrap::engine_python().is_err() {
             st.state = EngineState::Unconfigured;
         }
         st
@@ -98,30 +96,18 @@ impl WorkerSupervisor {
     }
 
     /// Spawn a background watchdog that automatically sends `unload` if the worker
-    /// has stayed warm without activity past `settings.vram_idle_unload_sec`.
-    pub fn spawn_idle_watchdog(
-        self: &Arc<Self>,
-        settings: Arc<RwLock<AppSettings>>,
-        app: AppHandle,
-    ) {
+    /// has stayed warm without activity past `IDLE_UNLOAD`.
+    pub fn spawn_idle_watchdog(self: &Arc<Self>, app: AppHandle) {
         let sup = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_secs(15));
             loop {
                 ticker.tick().await;
-                let idle_limit_sec = settings
-                    .read()
-                    .map(|s| s.vram_idle_unload_sec)
-                    .unwrap_or(300);
-                if idle_limit_sec == 0 {
-                    continue;
-                }
-
                 let should_unload = {
                     let guard = sup.proc.lock().await;
                     match guard.as_ref() {
                         Some(rp) if rp.is_warm => {
-                            rp.last_used.elapsed() >= Duration::from_secs(idle_limit_sec as u64)
+                            rp.last_used.elapsed() >= IDLE_UNLOAD
                         }
                         _ => false,
                     }
@@ -479,7 +465,6 @@ impl WorkerSupervisor {
                 device: "auto".to_string(),
                 model: None,
                 vram_mb: None,
-                nvenc_available: self.nvenc_available,
                 ffmpeg_path: ffmpeg::ffmpeg_path().map(|p| p.to_string_lossy().to_string()),
             }))
     }

@@ -1,17 +1,17 @@
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { logAction } from '@/lib/logger'
-import type { LyricSyncerSource } from '@/lib/lyricSync'
+import type { SyncQuality } from '@/lib/format'
 import { clampTimelinePps } from '@/lib/timelineZoom'
 import {
   DOCK_STORAGE_KEY,
-  LEGACY_DOCK_STORAGE_KEY,
+  LEGACY_DOCK_STORAGE_KEYS,
   type StudioPanelId,
 } from '@/lib/workspaceLayout'
+import type { ExportFormat } from '@/types/lyrics'
 
 export type StudioView = 'home' | 'workspace'
-export type TimelineTool = 'select' | 'forward' | 'ripple' | 'razor' | 'hand'
-export type LayoutPreset = 'sync' | 'timeline' | 'review'
+export type TimelineTool = 'select' | 'shift' | 'split'
 
 export interface ToolMeta {
   id: TimelineTool
@@ -25,31 +25,19 @@ export const STUDIO_TOOLS: readonly ToolMeta[] = [
     id: 'select',
     key: 'V',
     label: 'Select',
-    hint: 'Select & trim clips · Ctrl fine · Alt unsnap · Ctrl+Alt breath gap',
+    hint: 'Click to select. Drag to move. Drag an edge to change when it starts or ends.',
   },
   {
-    id: 'forward',
+    id: 'shift',
     key: 'A',
-    label: 'Track Forward',
-    hint: 'Shift selected clip and all following clips together',
+    label: 'Shift',
+    hint: 'Drag a line to move it and everything after it.',
   },
   {
-    id: 'ripple',
-    key: 'B',
-    label: 'Ripple Trim',
-    hint: 'Trim edge and ripple downstream timing',
-  },
-  {
-    id: 'razor',
+    id: 'split',
     key: 'C',
-    label: 'Razor Split',
-    hint: 'Split line or word span at clicked timestamp',
-  },
-  {
-    id: 'hand',
-    key: 'H',
-    label: 'Hand Pan',
-    hint: 'Drag timeline horizontally to pan viewport',
+    label: 'Split',
+    hint: 'Click a line to cut it in two.',
   },
 ]
 
@@ -80,23 +68,21 @@ export interface UiStoreState {
   follow: boolean
   pps: number
   fitTimelineNonce: number
-  layoutPreset: LayoutPreset
   layoutApplyNonce: number
   panelFocusRequest: PanelFocusRequest | null
-  lyricSyncerSource: LyricSyncerSource
+  syncQuality: SyncQuality
   karaokePreview: boolean
   holdTPreview: HoldTPreview | null
   newProjectOpen: boolean
   audioDelayOpen: boolean
   saveHistoryOpen: boolean
-  commandPaletteOpen: boolean
   shortcutsOpen: boolean
   relinkMediaOpen: boolean
-  lyricsImportOpen: boolean
-  lrclibSearchOpen: boolean
+  addLyricsOpen: boolean
   resyncOpen: boolean
   resyncRange: [number, number] | null
-  exportVideoOpen: boolean
+  /** Export waiting for the user to decide what to do about words without a time. */
+  pendingExport: ExportFormat | null
   engineSetupOpen: boolean
   contextMenu: StudioContextMenuState | null
 
@@ -106,23 +92,20 @@ export interface UiStoreState {
   toggleFollow: () => void
   setPps: (pps: number) => void
   requestFitTimeline: () => void
-  applyLayoutPreset: (preset: LayoutPreset) => void
   resetLayout: () => void
   focusPanel: (id: StudioPanelId) => void
-  setLyricSyncerSource: (src: LyricSyncerSource) => void
+  setSyncQuality: (quality: SyncQuality) => void
   toggleKaraokePreview: () => void
   setHoldTPreview: (preview: HoldTPreview | null) => void
   setNewProjectOpen: (open: boolean) => void
   setAudioDelayOpen: (open: boolean) => void
   setSaveHistoryOpen: (open: boolean) => void
-  setCommandPaletteOpen: (open: boolean) => void
   setShortcutsOpen: (open: boolean) => void
   setRelinkMediaOpen: (open: boolean) => void
-  setLyricsImportOpen: (open: boolean) => void
-  setLrclibSearchOpen: (open: boolean) => void
+  setAddLyricsOpen: (open: boolean) => void
   openResyncDialog: (range: [number, number]) => void
   setResyncOpen: (open: boolean) => void
-  setExportVideoOpen: (open: boolean) => void
+  setPendingExport: (format: ExportFormat | null) => void
   setEngineSetupOpen: (open: boolean) => void
   openContextMenu: (menu: StudioContextMenuState) => void
   closeContextMenu: () => void
@@ -135,24 +118,21 @@ export const useUiStore = create<UiStoreState>((set) => ({
   follow: true,
   pps: 80,
   fitTimelineNonce: 0,
-  layoutPreset: 'sync',
   layoutApplyNonce: 0,
   panelFocusRequest: null,
-  lyricSyncerSource: 'both',
+  syncQuality: 'balanced',
   karaokePreview: true,
   holdTPreview: null,
 
   newProjectOpen: false,
   audioDelayOpen: false,
   saveHistoryOpen: false,
-  commandPaletteOpen: false,
   shortcutsOpen: false,
   relinkMediaOpen: false,
-  lyricsImportOpen: false,
-  lrclibSearchOpen: false,
+  addLyricsOpen: false,
   resyncOpen: false,
   resyncRange: null,
-  exportVideoOpen: false,
+  pendingExport: null,
   engineSetupOpen: false,
   contextMenu: null,
 
@@ -191,29 +171,18 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set((s) => ({ fitTimelineNonce: s.fitTimelineNonce + 1 }))
   },
 
-  applyLayoutPreset: (layoutPreset) => {
-    logAction('ui.action', 'applyLayoutPreset', { preset: layoutPreset })
-    set((s) => ({
-      layoutPreset,
-      layoutApplyNonce: s.layoutApplyNonce + 1,
-    }))
-  },
-
   resetLayout: () => {
     logAction('ui.action', 'resetLayout')
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(DOCK_STORAGE_KEY)
-        localStorage.removeItem(LEGACY_DOCK_STORAGE_KEY)
+        for (const key of LEGACY_DOCK_STORAGE_KEYS) localStorage.removeItem(key)
       }
     } catch {
       // ignore storage errors
     }
-    set((s) => ({
-      layoutPreset: 'sync',
-      layoutApplyNonce: s.layoutApplyNonce + 1,
-    }))
-    toast.success('Workspace layout reset to Sync preset')
+    set((s) => ({ layoutApplyNonce: s.layoutApplyNonce + 1 }))
+    toast.success('Layout reset')
   },
 
   focusPanel: (id) => {
@@ -222,9 +191,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set({ panelFocusRequest: { id, nonce } })
   },
 
-  setLyricSyncerSource: (lyricSyncerSource) => {
-    logAction('ui.action', 'setLyricSyncerSource', { source: lyricSyncerSource })
-    set({ lyricSyncerSource })
+  setSyncQuality: (syncQuality) => {
+    logAction('ui.action', 'setSyncQuality', { quality: syncQuality })
+    set({ syncQuality })
   },
 
   toggleKaraokePreview: () =>
@@ -248,10 +217,6 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'setSaveHistoryOpen', { open: saveHistoryOpen })
     set({ saveHistoryOpen })
   },
-  setCommandPaletteOpen: (commandPaletteOpen) => {
-    logAction('ui.action', 'setCommandPaletteOpen', { open: commandPaletteOpen })
-    set({ commandPaletteOpen })
-  },
   setShortcutsOpen: (shortcutsOpen) => {
     logAction('ui.action', 'setShortcutsOpen', { open: shortcutsOpen })
     set({ shortcutsOpen })
@@ -260,13 +225,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'setRelinkMediaOpen', { open: relinkMediaOpen })
     set({ relinkMediaOpen })
   },
-  setLyricsImportOpen: (lyricsImportOpen) => {
-    logAction('ui.action', 'setLyricsImportOpen', { open: lyricsImportOpen })
-    set({ lyricsImportOpen })
-  },
-  setLrclibSearchOpen: (lrclibSearchOpen) => {
-    logAction('ui.action', 'setLrclibSearchOpen', { open: lrclibSearchOpen })
-    set({ lrclibSearchOpen })
+  setAddLyricsOpen: (addLyricsOpen) => {
+    logAction('ui.action', 'setAddLyricsOpen', { open: addLyricsOpen })
+    set({ addLyricsOpen })
   },
   openResyncDialog: (resyncRange) => {
     logAction('ui.action', 'openResyncDialog', { resyncRange })
@@ -276,9 +237,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'setResyncOpen', { open: resyncOpen })
     set({ resyncOpen })
   },
-  setExportVideoOpen: (exportVideoOpen) => {
-    logAction('ui.action', 'setExportVideoOpen', { open: exportVideoOpen })
-    set({ exportVideoOpen })
+  setPendingExport: (pendingExport) => {
+    logAction('ui.action', 'setPendingExport', { format: pendingExport })
+    set({ pendingExport })
   },
   setEngineSetupOpen: (engineSetupOpen) => {
     logAction('ui.action', 'setEngineSetupOpen', { open: engineSetupOpen })

@@ -14,9 +14,9 @@ import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 
 const STEM_MODES: Array<{ id: StemMode; label: string }> = [
-  { id: 'mix', label: 'Mix' },
+  { id: 'mix', label: 'Song' },
   { id: 'vocals', label: 'Vocals' },
-  { id: 'blend', label: '50/50' },
+  { id: 'blend', label: 'Both' },
 ]
 
 export function ToolStrip({ onFit }: { onFit?: () => void }) {
@@ -60,7 +60,7 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
             <span className="font-timecode text-[10px] opacity-75">S</span>
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            Magnetic Snapping ({snap ? 'On' : 'Off'}) · Hold Alt while dragging to bypass
+            Snap to nearby edges ({snap ? 'on' : 'off'}). Hold Alt while dragging to skip it.
           </TooltipContent>
         </Tooltip>
 
@@ -84,7 +84,7 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
             <span className="hidden sm:inline">Follow</span>
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            Auto-scroll timeline with playhead ({follow ? 'On' : 'Off'})
+            Follow playback ({follow ? 'on' : 'off'}). The timeline scrolls as the song plays.
           </TooltipContent>
         </Tooltip>
       </div>
@@ -96,8 +96,8 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
           className="flex items-center rounded-md border border-border bg-background/70 p-0.5"
           title={
             hasVocals
-              ? 'Switch live monitoring between Original Mix, Isolated Vocals, or 50/50 Blend'
-              : 'Run AI Sync to isolate the vocals stem'
+              ? 'Choose what you hear: the full song, only the vocals, or both'
+              : 'Vocals are ready to play after your first sync'
           }
         >
           <AudioLines className="mr-1 ml-1 size-3 text-wave-vocals" />
@@ -131,7 +131,7 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
             type="button"
             onClick={() => setPps(pps * 0.8)}
             className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="Zoom out horizontally (-)"
+            title="Zoom out (-)"
             aria-label="Zoom out timeline"
           >
             <Minus className="size-3" />
@@ -143,25 +143,19 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
             step={0.5}
             value={zoomSliderVal}
             onChange={(e) => setPps(zoomSliderToPps(Number(e.target.value)))}
-            aria-label="Timeline horizontal zoom"
-            title={`Horizontal zoom: ${pps} px/s (Ctrl/Alt + Scroll)`}
+            aria-label="Timeline zoom"
+            title="Zoom (Ctrl + scroll)"
             className="h-1 w-24 cursor-pointer accent-playhead"
           />
           <button
             type="button"
             onClick={() => setPps(pps * 1.25)}
             className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="Zoom in horizontally (+)"
+            title="Zoom in (+)"
             aria-label="Zoom in timeline"
           >
             <Plus className="size-3" />
           </button>
-          <span
-            className="font-timecode hidden w-12 text-right text-[10px] text-muted-foreground md:inline"
-            title="Current horizontal zoom scale"
-          >
-            {pps}px/s
-          </span>
           <button
             type="button"
             onClick={() => {
@@ -169,7 +163,7 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
               onFit?.()
             }}
             className="ml-0.5 inline-flex h-5 items-center gap-1 rounded border border-border bg-card px-1.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="Fit full song to timeline width (\)"
+            title="Show the whole song (\)"
           >
             <Maximize className="size-2.5" />
             Fit

@@ -1,4 +1,3 @@
-pub mod ass;
 pub mod ffmpeg;
 pub mod jobs;
 pub mod logger;
@@ -6,6 +5,5 @@ pub mod lrclib;
 pub mod lyricsfile;
 pub mod media_server;
 pub mod projects;
-pub mod subtitles;
 pub mod tags;
 pub mod waveform;

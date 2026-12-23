@@ -98,7 +98,7 @@ def download_url(
                 {
                     "id": req_id,
                     "type": "progress",
-                    "step": f"Downloading media ({int(frac * 100)}%)",
+                    "step": f"Downloading the song ({int(frac * 100)}%)",
                     "progress": frac,
                 }
             )
@@ -107,7 +107,7 @@ def download_url(
                 {
                     "id": req_id,
                     "type": "progress",
-                    "step": "Merging downloaded streams…",
+                    "step": "Finishing the download…",
                     "progress": 0.96,
                 }
             )
@@ -141,7 +141,7 @@ def download_url(
                 {
                     "id": req_id,
                     "type": "progress",
-                    "step": f"Retrying download via {client} client…",
+                    "step": "Trying another way to download…",
                     "progress": 0.1,
                     "log": f"403 Forbidden — retrying with player_client={client}",
                 }
@@ -159,8 +159,7 @@ def download_url(
 
     if info is None:
         raise RuntimeError(
-            "Download blocked (403 Forbidden) across all YouTube player clients. "
-            "Update yt-dlp or import a local media file instead."
+            "YouTube blocked this download. Use a song file from your computer instead."
         ) from last_err
 
     # Locate the resulting downloaded file
@@ -232,7 +231,7 @@ def main() -> None:
                         {
                             "id": req_id,
                             "type": "progress",
-                            "step": "Released warm Whisper model before Demucs",
+                            "step": "Finding the vocals…",
                             "progress": 0.02,
                         }
                     )
@@ -276,7 +275,6 @@ def main() -> None:
                         {
                             "id": req_id,
                             "type": "progress",
-                            "step": msg_text,
                             "log": msg_text,
                         }
                     )

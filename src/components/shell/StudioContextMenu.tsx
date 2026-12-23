@@ -6,9 +6,10 @@ import {
   Maximize2,
   Merge,
   Minimize2,
-  ParkingSquare,
+  PinOff,
   Play,
   Plus,
+  RefreshCw,
   Scissors,
   Sparkles,
   Tag,
@@ -122,6 +123,14 @@ export function StudioContextMenu() {
     const isBg = line?.role === 'bg'
     const canSplit =
       Boolean(line) && line!.end_ms - line!.start_ms >= 100
+    const { rangeAnchorIdx: anchor, rangeEndIdx: end } = editor
+    const selectedRange: [number, number] | null =
+      anchor !== null &&
+      end !== null &&
+      menu.lineIdx >= Math.min(anchor, end) &&
+      menu.lineIdx <= Math.max(anchor, end)
+        ? [Math.min(anchor, end), Math.max(anchor, end)]
+        : null
     const canMerge = Boolean(doc) && menu.lineIdx < (doc?.lines.length ?? 0) - 1
 
     rows.push(
@@ -129,7 +138,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-audition',
-        label: 'Audition Line',
+        label: 'Play line',
         shortcut: 'P',
         icon: <Volume2 className="size-3.5 text-wave-audio" />,
         disabled: !line,
@@ -140,20 +149,28 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-role',
-        label: isBg ? 'Set as Lead Line' : 'Mark as Ad-lib (Bg)',
+        label: isBg ? 'Mark as main vocal' : 'Mark as background vocal',
         icon: <Tag className="size-3.5 text-track-bg" />,
         disabled: !line,
         onSelect: () => {
           editor.mutateDoc((d) => setLineRole(d, menu.lineIdx, isBg ? null : 'bg'), {
-            label: isBg ? 'Set lead line' : 'Mark ad-lib',
+            label: isBg ? 'Mark as main vocal' : 'Mark as background vocal',
           })
         },
+      },
+      {
+        kind: 'item',
+        id: 'line-resync',
+        label: selectedRange ? 'Sync these lines again…' : 'Sync this line again…',
+        icon: <RefreshCw className="size-3.5 text-playhead" />,
+        disabled: !line || editor.locked,
+        onSelect: () => ui.openResyncDialog(selectedRange ?? [menu.lineIdx, menu.lineIdx]),
       },
       { kind: 'separator' },
       {
         kind: 'item',
         id: 'line-split',
-        label: 'Split at Playhead / Click',
+        label: 'Split here',
         shortcut: 'C',
         icon: <Scissors className="size-3.5" />,
         disabled: !canSplit,
@@ -170,7 +187,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-merge',
-        label: 'Merge with Next Line',
+        label: 'Join with next line',
         icon: <Merge className="size-3.5" />,
         disabled: !canMerge,
         onSelect: () => {
@@ -182,7 +199,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-add-after',
-        label: 'Add Line After',
+        label: 'Add line after',
         icon: <Plus className="size-3.5 text-track-word" />,
         disabled: !line,
         onSelect: () => {
@@ -205,7 +222,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-delete',
-        label: 'Delete Line',
+        label: 'Delete line',
         icon: <Trash2 className="size-3.5" />,
         destructive: true,
         disabled: !line,
@@ -229,7 +246,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'word-audition',
-        label: 'Audition Word',
+        label: 'Play word',
         shortcut: 'P',
         icon: <Volume2 className="size-3.5 text-wave-audio" />,
         disabled: !line || !word || word._parked === true,
@@ -243,7 +260,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'word-stamp-here',
-        label: 'Stamp Here (Heard Clock)',
+        label: 'Set start here',
         shortcut: 'T',
         icon: <Timer className="size-3.5 text-playhead" />,
         disabled: !word,
@@ -258,7 +275,7 @@ export function StudioContextMenu() {
               nextWordIdx = res.nextWordIdx
               return res.doc
             },
-            { label: 'Stamp word' },
+            { label: 'Set word start' },
           )
           if (nextLineIdx !== null) {
             editor.selectLine(nextLineIdx, nextWordIdx)
@@ -269,38 +286,38 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'word-detach-gap',
-        label: 'Detach Breath Gap',
+        label: 'Add pause after word',
         shortcut: 'Ctrl+Alt+Drag',
         icon: <Unlink className="size-3.5 text-track-word" />,
         disabled: !word || word._parked === true,
         onSelect: () => {
           editor.mutateDoc((d) => detachWordBreathGap(d, menu.lineIdx, menu.wordIdx, 150), {
-            label: 'Detach breath gap',
+            label: 'Add pause after word',
           })
         },
       },
       {
         kind: 'item',
         id: 'word-glue-next',
-        label: 'Glue to Next Word',
+        label: 'Remove pause after word',
         icon: <Link2 className="size-3.5" />,
         disabled: !word || word._parked === true || !hasBreathGap,
         onSelect: () => {
           editor.mutateDoc((d) => glueWordToNext(d, menu.lineIdx, menu.wordIdx), {
-            label: 'Glue word to next',
+            label: 'Remove pause after word',
           })
         },
       },
       {
         kind: 'item',
         id: 'word-park',
-        label: 'Park Word in Bank',
+        label: 'Unplace word',
         shortcut: 'Del',
-        icon: <ParkingSquare className="size-3.5 text-track-parked" />,
+        icon: <PinOff className="size-3.5 text-track-parked" />,
         disabled: !word || word._parked === true,
         onSelect: () => {
           editor.mutateDoc((d) => parkWord(d, menu.lineIdx, menu.wordIdx), {
-            label: 'Park word',
+            label: 'Unplace word',
           })
         },
       },
@@ -312,24 +329,24 @@ export function StudioContextMenu() {
     rows.push(
       {
         kind: 'header',
-        title: `Breath Gap · "${word?.text.trim() ?? '?'}"`,
+        title: `Pause after "${word?.text.trim() ?? '?'}"`,
       },
       {
         kind: 'item',
         id: 'gap-glue',
-        label: 'Glue to Next (Remove Gap)',
+        label: 'Remove pause',
         icon: <Link2 className="size-3.5 text-track-word" />,
         disabled: !word || word.end_ms == null,
         onSelect: () => {
           editor.mutateDoc((d) => glueWordToNext(d, menu.lineIdx, menu.wordIdx), {
-            label: 'Glue breath gap',
+            label: 'Remove pause after word',
           })
         },
       },
       {
         kind: 'item',
         id: 'gap-expand',
-        label: 'Expand Gap (+100 ms)',
+        label: 'Longer pause (+100 ms)',
         icon: <Maximize2 className="size-3.5" />,
         disabled: !word || word.end_ms == null,
         onSelect: () => {
@@ -337,14 +354,14 @@ export function StudioContextMenu() {
           const nextEnd = Math.max(word.start_ms + 20, word.end_ms - 100)
           editor.mutateDoc(
             (d) => trimWordRightBreathGap(d, menu.lineIdx, menu.wordIdx, nextEnd),
-            { label: 'Expand breath gap' },
+            { label: 'Longer pause' },
           )
         },
       },
       {
         kind: 'item',
         id: 'gap-shrink',
-        label: 'Shrink Gap (−100 ms)',
+        label: 'Shorter pause (−100 ms)',
         icon: <Minimize2 className="size-3.5" />,
         disabled: !word || word.end_ms == null,
         onSelect: () => {
@@ -352,7 +369,7 @@ export function StudioContextMenu() {
           const nextEnd = word.end_ms + 100
           editor.mutateDoc(
             (d) => trimWordRightBreathGap(d, menu.lineIdx, menu.wordIdx, nextEnd),
-            { label: 'Shrink breath gap' },
+            { label: 'Shorter pause' },
           )
         },
       },
@@ -363,16 +380,17 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'tl-seek',
-        label: 'Seek Playhead Here',
+        label: 'Play from here',
         icon: <Play className="size-3.5 text-playhead" />,
         onSelect: () => {
           playback.seekTo(menu.timeMs)
+          playback.setIsPlaying(true)
         },
       },
       {
         kind: 'item',
         id: 'tl-add-line',
-        label: 'Add Line at Time',
+        label: 'Add line here',
         icon: <Plus className="size-3.5 text-track-word" />,
         disabled: !doc,
         onSelect: () => {
@@ -394,7 +412,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'tl-snap',
-        label: snap ? 'Disable Magnetic Snap' : 'Enable Magnetic Snap',
+        label: snap ? 'Turn snap off' : 'Turn snap on',
         shortcut: 'S',
         icon: <Magnet className="size-3.5 text-playhead" />,
         onSelect: () => {
@@ -410,10 +428,10 @@ export function StudioContextMenu() {
       return 'mix'
     }
     const stemTitle =
-      stemMode === 'mix' ? 'Mix' : stemMode === 'vocals' ? 'Vocals' : '50/50 Blend'
+      stemMode === 'mix' ? 'song' : stemMode === 'vocals' ? 'vocals' : 'both'
 
     rows.push(
-      { kind: 'header', title: 'Program Monitor' },
+      { kind: 'header', title: 'Preview' },
       {
         kind: 'item',
         id: 'mon-play',
@@ -427,7 +445,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'mon-karaoke',
-        label: karaokePreview ? 'Hide Karaoke Overlay' : 'Show Karaoke Overlay',
+        label: karaokePreview ? 'Hide lyrics' : 'Show lyrics',
         shortcut: 'K',
         icon: <Sparkles className="size-3.5 text-track-bg" />,
         onSelect: () => {
@@ -437,7 +455,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'mon-stem',
-        label: `Cycle Stem (${stemTitle})`,
+        label: `Change what you hear (${stemTitle})`,
         icon: <AudioLines className="size-3.5 text-wave-vocals" />,
         disabled: !hasVocals,
         onSelect: () => {

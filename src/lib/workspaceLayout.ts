@@ -3,21 +3,19 @@ export type StudioPanelId =
   | 'timeline'
   | 'tools'
   | 'lyrics'
-  | 'wordbank'
   | 'inspector'
-  | 'projectSync'
+  | 'sync'
 
-export const DOCK_STORAGE_KEY = 'tunetext.dock.v2'
-export const LEGACY_DOCK_STORAGE_KEY = 'tunetext.dock.v1'
+export const DOCK_STORAGE_KEY = 'tunetext.dock.v3'
+export const LEGACY_DOCK_STORAGE_KEYS = ['tunetext.dock.v1', 'tunetext.dock.v2'] as const
 
 export const REQUIRED_PANELS: readonly StudioPanelId[] = [
   'program',
   'timeline',
   'tools',
   'lyrics',
-  'wordbank',
   'inspector',
-  'projectSync',
+  'sync',
 ] as const
 
 export interface PanelMeta {
@@ -30,7 +28,7 @@ export interface PanelMeta {
 export const PANEL_META: Record<StudioPanelId, PanelMeta> = {
   program: {
     id: 'program',
-    title: 'Program',
+    title: 'Preview',
     minWidth: 280,
     minHeight: 200,
   },
@@ -52,21 +50,15 @@ export const PANEL_META: Record<StudioPanelId, PanelMeta> = {
     minWidth: 200,
     minHeight: 160,
   },
-  wordbank: {
-    id: 'wordbank',
-    title: 'Word Bank',
-    minWidth: 200,
-    minHeight: 160,
-  },
   inspector: {
     id: 'inspector',
-    title: 'Inspector',
+    title: 'Edit',
     minWidth: 220,
     minHeight: 160,
   },
-  projectSync: {
-    id: 'projectSync',
-    title: 'Project / AI',
+  sync: {
+    id: 'sync',
+    title: 'Sync',
     minWidth: 240,
     minHeight: 180,
   },
@@ -103,7 +95,7 @@ export function validateSerializedLayout(json: unknown): boolean {
 }
 
 /**
- * Validates a saved v2 layout that may have one or more panels intentionally
+ * Validates a saved layout that may have one or more panels intentionally
  * closed by the user (at least 1 known panel must remain open).
  */
 export function validateRestorableLayout(json: unknown): boolean {

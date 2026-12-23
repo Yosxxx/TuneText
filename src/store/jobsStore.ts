@@ -88,7 +88,6 @@ const DEFAULT_ENGINE_STATUS: EngineStatus = {
   device: 'auto',
   model: null,
   vram_mb: null,
-  nvenc_available: true,
   ffmpeg_path: null,
 }
 

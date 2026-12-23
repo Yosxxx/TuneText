@@ -10,7 +10,6 @@ import {
   ppsToZoomSlider,
   zoomSliderToPps,
 } from '../timelineZoom.ts'
-import { KARAOKE_FONTS, lyricFontCss } from '../format.ts'
 
 describe('timelineZoom', () => {
   it('maps pps logarithmically to/from 0..100 slider across full 5..800 range', () => {
@@ -102,24 +101,5 @@ describe('timelineZoom', () => {
     })
     assert.equal(leftZoom.pps, 200)
     assert.equal(leftZoom.scrollMs, 15_000)
-  })
-})
-
-describe('curated lyric fonts', () => {
-  it('only exposes curated lyric typography fonts without Arial, Segoe UI, or JetBrains Mono', () => {
-    const fonts = [...KARAOKE_FONTS]
-    assert.ok(fonts.includes('Inter'))
-    assert.ok(fonts.includes('Plus Jakarta Sans'))
-    assert.ok(fonts.includes('DM Sans'))
-    assert.ok(fonts.includes('Montserrat'))
-    assert.ok(fonts.includes('Poppins'))
-    assert.ok(fonts.includes('Noto Sans'))
-    assert.ok(fonts.includes('Playfair Display'))
-    assert.ok(!fonts.includes('Arial' as never))
-    assert.ok(!fonts.includes('Segoe UI' as never))
-    assert.ok(!fonts.includes('JetBrains Mono' as never))
-
-    assert.match(lyricFontCss('Inter'), /^"Inter", .*sans-serif$/)
-    assert.match(lyricFontCss('Playfair Display'), /^"Playfair Display", .*serif$/)
   })
 })

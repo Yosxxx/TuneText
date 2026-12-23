@@ -98,17 +98,17 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
             severity: 'warning',
             lineIdx,
             seekMs: Math.max(0, Math.round(line.start_ms)),
-            message: `Line ${lineIdx + 1} overlaps line ${prevLeadIdx + 1} by ${Math.round(overlapMs)} ms`,
+            message: `Line ${lineIdx + 1} starts before line ${prevLeadIdx + 1} ends (${Math.round(overlapMs)} ms)`,
             quickFixes: [
               {
                 kind: 'trim_overlap',
-                label: 'Trim overlap',
+                label: 'End the earlier line sooner',
                 lineIdx,
                 otherLineIdx: prevLeadIdx,
               },
               {
                 kind: 'mark_adlib',
-                label: 'Mark as Ad-lib',
+                label: 'Mark as background vocal',
                 lineIdx,
               },
             ],
@@ -125,7 +125,7 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
         severity: 'warning',
         lineIdx,
         seekMs: Math.max(0, Math.round(line.start_ms)),
-        message: `Line ${lineIdx + 1} is short (${Math.round(lineDur)} ms)`,
+        message: `Line ${lineIdx + 1} is very short (${Math.round(lineDur)} ms)`,
         quickFixes: [],
       })
     }
@@ -139,11 +139,11 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
         severity: 'warning',
         lineIdx,
         seekMs: Math.max(0, Math.round(line.start_ms)),
-        message: `Line ${lineIdx + 1} is crammed (${Math.round(lineDur / placedCount)} ms/word)`,
+        message: `Line ${lineIdx + 1} has too many words for its length`,
         quickFixes: [
           {
             kind: 'spread_words',
-            label: 'Spread words',
+            label: 'Space words evenly',
             lineIdx,
           },
         ],
@@ -160,7 +160,7 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
           lineIdx,
           wordIdx,
           seekMs: Math.max(0, Math.round(line.start_ms)),
-          message: `Word "${w.text.trim()}" is parked`,
+          message: `Word "${w.text.trim()}" has no time yet`,
           quickFixes: [
             {
               kind: 'unpark_word',
@@ -198,7 +198,7 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
           lineIdx,
           wordIdx,
           seekMs: Math.max(0, Math.round(w.start_ms)),
-          message: `Word "${w.text.trim()}" has out-of-order timing`,
+          message: `Word "${w.text.trim()}" is out of order`,
           quickFixes: [
             {
               kind: 'fix_word_order',
@@ -218,11 +218,11 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
           lineIdx,
           wordIdx,
           seekMs: Math.max(0, Math.round(w.start_ms)),
-          message: `Word "${w.text.trim()}" is short (${Math.round(wordDur)} ms)`,
+          message: `Word "${w.text.trim()}" is very short (${Math.round(wordDur)} ms)`,
           quickFixes: [
             {
               kind: 'spread_words',
-              label: 'Spread words',
+              label: 'Space words evenly',
               lineIdx,
             },
           ],
@@ -237,11 +237,11 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
           lineIdx,
           wordIdx,
           seekMs: Math.max(0, Math.round(w.start_ms)),
-          message: `Word "${w.text.trim()}" spans ${Math.round(wordDur)} ms without breath gap`,
+          message: `Word "${w.text.trim()}" lasts ${(wordDur / 1000).toFixed(1)} s. Is there a pause after it?`,
           quickFixes: [
             {
               kind: 'insert_breath_gap',
-              label: 'Insert breath gap',
+              label: 'Add pause after word',
               lineIdx,
               wordIdx,
             },
@@ -257,11 +257,11 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
           lineIdx,
           wordIdx,
           seekMs: Math.max(0, Math.round(w.start_ms)),
-          message: `Last word "${w.text.trim()}" is held for ${Math.round(wordDur)} ms`,
+          message: `Last word "${w.text.trim()}" is held for ${(wordDur / 1000).toFixed(1)} s`,
           quickFixes: [
             {
               kind: 'cap_held_word',
-              label: 'Cap held word',
+              label: 'Shorten it',
               lineIdx,
               wordIdx,
             },

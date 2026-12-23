@@ -1,10 +1,7 @@
-import type { KaraokeStyle, LyricsDoc } from './lyrics'
+import type { LyricsDoc } from './lyrics'
 
 export type MediaKind = 'video' | 'audio'
 export type MediaMode = 'linked' | 'copied'
-export type AudioBgStyle = 'blurred-art' | 'dark-card' | 'solid'
-export type SequencePreset = 'match' | '16:9' | '9:16' | '1:1' | '4:5' | 'custom'
-export type SequenceFit = 'contain' | 'cover'
 
 export interface MediaInfo {
   kind: MediaKind
@@ -28,14 +25,6 @@ export interface SongMeta {
   language: string
 }
 
-export interface SequenceConfig {
-  preset: SequencePreset
-  width?: number | null
-  height?: number | null
-  fit: SequenceFit
-  audio_bg_style: AudioBgStyle
-}
-
 export interface Project {
   id: string
   name: string
@@ -44,8 +33,6 @@ export interface Project {
   synced: boolean
   media?: MediaInfo | null
   meta: SongMeta
-  sequence: SequenceConfig
-  karaoke_style: KaraokeStyle
 }
 
 export interface ProjectSummary {
@@ -94,12 +81,8 @@ export type AutosaveMode = 'off' | 'change' | number
 export interface AppSettings {
   workspace_dir: string
   default_media_mode: MediaMode
-  python_env_mode: 'linked' | 'managed'
-  linked_python_path: string
   latency_ms: number
   autosave_mode: AutosaveMode
-  prefer_nvenc: boolean
-  vram_idle_unload_sec: number
 }
 
 export interface ExtractedTags {

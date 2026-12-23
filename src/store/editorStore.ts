@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { toast } from 'sonner'
 import type { LyricsDoc } from '@/types/lyrics'
 import { computeSubLanes } from '@/lib/editOps'
 import { scanIssues, type TimingIssue } from '@/lib/issues'
@@ -32,9 +33,14 @@ export interface EditorStoreState extends SelectionSnapshot {
   redoStack: UndoEntry[]
   activeTransaction: { label: string; baselineDoc: LyricsDoc; baselineSel: SelectionSnapshot } | null
   dirty: boolean
+  /** True while a sync is rewriting the timing. Every edit is refused until it ends. */
+  locked: boolean
   lastJumpedIssueId: string | null
 
   loadDoc: (doc: LyricsDoc | null, resetHistory?: boolean) => void
+  /** Swap in lyrics from a sync or import. The old lyrics stay one Undo away. */
+  replaceDoc: (doc: LyricsDoc, label: string) => void
+  setLocked: (locked: boolean) => void
   mutateDoc: (
     updater: (doc: LyricsDoc) => LyricsDoc,
     opts?: {
@@ -151,6 +157,12 @@ function pushUndoEntry(stack: UndoEntry[], entry: UndoEntry): UndoEntry[] {
   return next.length > MAX_UNDO ? next.slice(next.length - MAX_UNDO) : next
 }
 
+function blockedByLock(state: EditorStoreState): boolean {
+  if (!state.locked) return false
+  toast.info('Lyrics are locked while syncing. Cancel the sync to edit now.', { id: 'lyrics-locked' })
+  return true
+}
+
 export const useEditorStore = create<EditorStoreState>((set, get) => ({
   doc: null,
   subLanes: [],
@@ -160,12 +172,41 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   redoStack: [],
   activeTransaction: null,
   dirty: false,
+  locked: false,
   lastJumpedIssueId: null,
 
   selectedLineIdx: null,
   selectedWordIdx: null,
   rangeAnchorIdx: null,
   rangeEndIdx: null,
+
+  setLocked: (locked) => {
+    if (get().locked === locked) return
+    if (locked) get().cancelTransaction()
+    set({ locked })
+  },
+
+  replaceDoc: (doc, label) => {
+    const state = get()
+    logAction('editor', 'replaceDoc', { label, lines: doc.lines.length })
+    set({
+      doc,
+      ...deriveDocMeta(doc),
+      ...clampSelection(doc, snapshotSelection(state)),
+      undoStack: state.doc
+        ? pushUndoEntry(state.undoStack, {
+            label,
+            doc: state.doc,
+            selection: snapshotSelection(state),
+            timestamp: Date.now(),
+          })
+        : state.undoStack,
+      redoStack: [],
+      activeTransaction: null,
+      lastJumpedIssueId: null,
+      dirty: false,
+    })
+  },
 
   loadDoc: (doc, resetHistory = false) => {
     const meta = deriveDocMeta(doc)
@@ -191,6 +232,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   mutateDoc: (updater, opts) => {
+    if (blockedByLock(get())) return
     const state = get()
     if (!state.doc) return
 
@@ -264,6 +306,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   beginTransaction: (label) => {
+    if (blockedByLock(get())) return
     const state = get()
     if (!state.doc) return
     logAction('editor', 'beginTransaction', { label })
@@ -278,7 +321,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
   previewTransaction: (updater) => {
     const state = get()
-    if (!state.doc) return
+    if (!state.doc || state.locked) return
     const nextDoc = updater(state.doc)
     if (nextDoc === state.doc) return
     const meta = deriveDocMeta(nextDoc)
@@ -338,6 +381,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   undo: () => {
+    if (blockedByLock(get())) return false
     const state = get()
     if (state.activeTransaction) {
       get().cancelTransaction()
@@ -372,6 +416,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   redo: () => {
+    if (blockedByLock(get())) return false
     const state = get()
     if (state.activeTransaction) {
       get().cancelTransaction()

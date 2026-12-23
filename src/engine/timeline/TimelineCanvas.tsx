@@ -7,7 +7,7 @@ import {
   renderTimeline,
   type TrackHeights,
 } from '@/engine/timeline/renderer'
-import { getWordEffectiveEnd, moveWord, unparkWordAt } from '@/lib/editOps'
+import { getWordEffectiveEnd, unparkWordAt } from '@/lib/editOps'
 import { isTauriRuntime, peaksUrl } from '@/lib/tauri'
 import {
   clampTimelinePps,
@@ -358,7 +358,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && dragRef.current.isDragging()) {
         if (dragRef.current.cancel()) {
-          setCursorStyle(useUiStore.getState().activeTool === 'hand' ? 'grab' : 'default')
+          setCursorStyle('default')
           scheduleDraw()
         }
       }
@@ -480,11 +480,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
 
     // Update hover cursor
     const ui = useUiStore.getState()
-    if (ui.activeTool === 'hand') {
-      setCursorStyle('grab')
-      return
-    }
-    if (ui.activeTool === 'razor') {
+    if (ui.activeTool === 'split') {
       setCursorStyle('crosshair')
       return
     }
@@ -514,7 +510,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
     if (dragRef.current.pointerUp()) {
-      setCursorStyle(useUiStore.getState().activeTool === 'hand' ? 'grab' : 'default')
+      setCursorStyle('default')
       scheduleDraw()
     }
   }
@@ -560,7 +556,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       if (!w) return
       if (w._parked) {
         editor.mutateDoc((d) => unparkWordAt(d, hit.lineIdx!, hit.wordIdx!, hit.timeMs), {
-          label: 'Place parked word',
+          label: 'Place word',
           selection: { selectedLineIdx: hit.lineIdx, selectedWordIdx: hit.wordIdx },
         })
         return
@@ -666,56 +662,6 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     })
   }
 
-  const handleDragOver = (e: React.DragEvent<HTMLCanvasElement>) => {
-    if (e.dataTransfer.types.includes('application/x-tunetext-word')) {
-      e.preventDefault()
-      e.dataTransfer.dropEffect = 'move'
-    }
-  }
-
-  const handleDrop = (e: React.DragEvent<HTMLCanvasElement>) => {
-    const raw = e.dataTransfer.getData('application/x-tunetext-word')
-    if (!raw) return
-    e.preventDefault()
-
-    let payload: { lineIdx?: number; wordIdx?: number }
-    try {
-      payload = JSON.parse(raw) as { lineIdx?: number; wordIdx?: number }
-    } catch {
-      return
-    }
-    const { lineIdx, wordIdx } = payload
-    if (typeof lineIdx !== 'number' || typeof wordIdx !== 'number') return
-
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const localX = e.clientX - rect.left
-    const ui = useUiStore.getState()
-    const durationMs = resolveDurationMs()
-    const targetMs = Math.max(
-      0,
-      Math.min(durationMs, Math.round(scrollMsRef.current + (localX / ui.pps) * 1000)),
-    )
-
-    const editor = useEditorStore.getState()
-    const word = editor.doc?.lines[lineIdx]?.words?.[wordIdx]
-    if (!word) return
-
-    if (word._parked) {
-      editor.mutateDoc((d) => unparkWordAt(d, lineIdx, wordIdx, targetMs), {
-        label: 'Place word from WordBank',
-        selection: { selectedLineIdx: lineIdx, selectedWordIdx: wordIdx },
-      })
-    } else {
-      editor.mutateDoc((d) => moveWord(d, lineIdx, wordIdx, targetMs), {
-        label: 'Move word from WordBank',
-        selection: { selectedLineIdx: lineIdx, selectedWordIdx: wordIdx },
-      })
-    }
-    scheduleDraw()
-  }
-
   const startZoomBarDrag = (
     mode: 'pan' | 'left' | 'right',
     e: React.PointerEvent<HTMLDivElement>,
@@ -809,8 +755,6 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
           onPointerCancel={handlePointerCancel}
           onDoubleClick={handleDoubleClick}
           onContextMenu={handleContextMenu}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
           className="block size-full"
         />
       </div>

@@ -1,11 +1,11 @@
 use crate::core::ffmpeg;
-use crate::core::jobs::{EngineStatus, JobInfo};
+use crate::core::jobs::JobInfo;
 use crate::core::logger;
 use crate::core::lyricsfile::{Line, LyricsDoc, LyricsMetadata, SongMeta, Word};
 use crate::core::projects::{MediaMode, SaveProjectParams, WorkspaceStore};
 use crate::core::waveform;
 use crate::state::AppState;
-use crate::worker::bootstrap::{self, PythonEnvReport};
+use crate::worker::bootstrap;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
@@ -178,91 +178,19 @@ fn parse_aligned_lines(data: &serde_json::Value) -> Result<Vec<Line>, String> {
 }
 
 #[tauri::command]
-pub async fn detect_python_envs() -> Vec<String> {
-    tokio::task::spawn_blocking(bootstrap::detect_existing_venvs)
-        .await
-        .unwrap_or_default()
-}
-
-#[tauri::command]
-pub async fn inspect_engine_env(
-    state: State<'_, AppState>,
-    python_path: Option<String>,
-) -> Result<PythonEnvReport, String> {
-    let target = match python_path.filter(|s| !s.trim().is_empty()) {
-        Some(p) => PathBuf::from(p),
-        None => {
-            let settings = state
-                .settings
-                .read()
-                .map_err(|_| "Settings lock poisoned".to_string())?
-                .clone();
-            match bootstrap::resolve_active_python(&settings) {
-                Ok(p) => p,
-                Err(_) => bootstrap::managed_engine_python_path(),
-            }
-        }
-    };
-
-    tokio::task::spawn_blocking(move || bootstrap::inspect_python_env(&target))
-        .await
-        .map_err(|e| format!("Inspect task panicked: {e}"))
-}
-
-#[tauri::command]
-pub fn install_worker_packages(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    python_path: String,
-    packages: Vec<String>,
-) -> Result<JobInfo, String> {
-    let (job, cancel) =
-        state
-            .jobs
-            .create_job("setup", "engine", "Installing Python packages…", Some(&app));
-    let job_id = job.id.clone();
-    let jobs = Arc::clone(&state.jobs);
-    let app_handle = app.clone();
-    let py = PathBuf::from(python_path);
-
-    tauri::async_runtime::spawn(async move {
-        let j_clone = Arc::clone(&jobs);
-        let jid = job_id.clone();
-        let app_c = app_handle.clone();
-        let res = tokio::task::spawn_blocking(move || {
-            bootstrap::install_packages(&py, &packages, &jid, &j_clone, &cancel, Some(&app_c))
-        })
-        .await;
-
-        match res {
-            Ok(Ok(report)) => {
-                jobs.finish_job(&job_id, serde_json::to_value(report).ok(), Some(&app_handle));
-            }
-            Ok(Err(e)) if e == "Cancelled" => {}
-            Ok(Err(e)) => jobs.fail_job(&job_id, e, Some(&app_handle)),
-            Err(e) => jobs.fail_job(&job_id, format!("Install task panicked: {e}"), Some(&app_handle)),
-        }
-    });
-
-    Ok(job)
-}
-
-#[tauri::command]
 pub fn setup_managed_engine(
     app: AppHandle,
     state: State<'_, AppState>,
-    use_cuda: bool,
 ) -> Result<JobInfo, String> {
     let worker_dir = bootstrap::resolve_worker_dir(Some(&app))?;
     let (job, cancel) = state.jobs.create_job(
         "setup",
         "engine",
-        "Setting up managed TuneText AI engine…",
+        "Setting up AI…",
         Some(&app),
     );
     let job_id = job.id.clone();
     let jobs = Arc::clone(&state.jobs);
-    let settings_arc = Arc::clone(&state.settings);
     let app_handle = app.clone();
 
     tauri::async_runtime::spawn(async move {
@@ -271,7 +199,6 @@ pub fn setup_managed_engine(
         let app_c = app_handle.clone();
         let res = tokio::task::spawn_blocking(move || {
             bootstrap::install_managed_engine(
-                use_cuda,
                 &worker_dir,
                 &jid,
                 &j_clone,
@@ -283,10 +210,6 @@ pub fn setup_managed_engine(
 
         match res {
             Ok(Ok(report)) => {
-                if let Ok(mut guard) = settings_arc.write() {
-                    guard.python_env_mode = "managed".to_string();
-                    let _ = crate::core::projects::save_settings(&guard);
-                }
                 jobs.finish_job(&job_id, serde_json::to_value(report).ok(), Some(&app_handle));
             }
             Ok(Err(e)) if e == "Cancelled" => {}
@@ -296,14 +219,6 @@ pub fn setup_managed_engine(
     });
 
     Ok(job)
-}
-
-#[tauri::command]
-pub async fn free_vram(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<EngineStatus, String> {
-    state.supervisor.unload_vram(Some(&app)).await
 }
 
 #[tauri::command]
@@ -318,7 +233,7 @@ pub fn separate_vocals_only(
         .read()
         .map_err(|_| "Settings lock poisoned".to_string())?
         .clone();
-    let python_path = bootstrap::resolve_active_python(&settings)?;
+    let python_path = bootstrap::engine_python()?;
     let worker_script = bootstrap::resolve_worker_script(Some(&app))?;
     let store = WorkspaceStore::new(&settings.workspace_dir)?;
     let proj = store.read_project(&project_id)?;
@@ -342,7 +257,7 @@ pub fn separate_vocals_only(
         let work_dir = project_dir.join("work");
         let wav_path = work_dir.join("source.wav");
 
-        jobs.update_progress(&job_id, Some("Extracting source audio…"), Some(0.1), None, Some(&app_handle));
+        jobs.update_progress(&job_id, Some("Reading the song…"), Some(0.1), None, Some(&app_handle));
         let mp = media_path.clone();
         let wp = wav_path.clone();
         let ext_res = tokio::task::spawn_blocking(move || ffmpeg::extract_audio(&mp, &wp)).await;
@@ -364,7 +279,7 @@ pub fn separate_vocals_only(
 
         jobs.update_progress(
             &job_id,
-            Some("Separating vocals (htdemucs)…"),
+            Some("Finding the vocals…"),
             Some(0.2),
             None,
             Some(&app_handle),
@@ -400,7 +315,7 @@ pub fn separate_vocals_only(
                 if vocals.is_file() {
                     jobs.update_progress(
                         &job_id,
-                        Some("Generating vocals waveform peaks…"),
+                        Some("Drawing the vocals…"),
                         Some(0.93),
                         None,
                         Some(&app_handle),
@@ -429,29 +344,29 @@ pub fn run_auto_sync(
         .read()
         .map_err(|_| "Settings lock poisoned".to_string())?
         .clone();
-    let python_path = bootstrap::resolve_active_python(&settings)?;
+    let python_path = bootstrap::engine_python()?;
     let worker_script = bootstrap::resolve_worker_script(Some(&app))?;
     let store = WorkspaceStore::new(&settings.workspace_dir)?;
     let proj = store.read_project(&params.project_id)?;
     let media_path = store
         .resolve_media_path(&params.project_id, &proj)?
         .filter(|p| p.is_file())
-        .ok_or_else(|| "Attach or relink project media before running Auto-Sync.".to_string())?;
+        .ok_or_else(|| "Choose the song file first.".to_string())?;
     let existing_doc = store
         .read_doc(&params.project_id)?
         .filter(|d| !d.lines.is_empty())
-        .ok_or_else(|| "Import lyrics first before running Auto-Sync.".to_string())?;
+        .ok_or_else(|| "Add lyrics first.".to_string())?;
     let project_dir = store.project_dir(&params.project_id)?;
 
     let indexed_lines = collect_non_empty_range(&existing_doc.lines, 0, existing_doc.lines.len() - 1);
     if indexed_lines.is_empty() {
-        return Err("Import non-empty lyrics first before running Auto-Sync.".to_string());
+        return Err("Add lyrics first.".to_string());
     }
 
     let (job, cancel) = state.jobs.create_job(
         "sync",
         &params.project_id,
-        "Preparing Auto-Sync…",
+        "Getting ready…",
         Some(&app),
     );
     let job_id = job.id.clone();
@@ -492,7 +407,7 @@ pub fn run_auto_sync(
         let vocals_path = work_dir.join("separated").join("htdemucs").join("vocals.wav");
 
         // Step 1: Extract audio (mtime-cached)
-        jobs.update_progress(&job_id, Some("Step 1/4: Extracting audio…"), Some(0.08), None, Some(&app_handle));
+        jobs.update_progress(&job_id, Some("Step 1 of 4: Reading the song…"), Some(0.08), None, Some(&app_handle));
         let mp = media_path.clone();
         let wp = wav_path.clone();
         let ext_res = tokio::task::spawn_blocking(move || ffmpeg::extract_audio(&mp, &wp)).await;
@@ -528,7 +443,7 @@ pub fn run_auto_sync(
         if need_separate {
             jobs.update_progress(
                 &job_id,
-                Some("Step 2/4: Separating vocals (htdemucs)…"),
+                Some("Step 2 of 4: Finding the vocals…"),
                 Some(0.20),
                 None,
                 Some(&app_handle),
@@ -564,7 +479,7 @@ pub fn run_auto_sync(
         } else {
             jobs.update_progress(
                 &job_id,
-                Some("Step 2/4: Reusing isolated vocals stem"),
+                Some("Step 2 of 4: Vocals already found"),
                 Some(0.55),
                 Some("Reusing cached vocals.wav".to_string()),
                 Some(&app_handle),
@@ -580,7 +495,7 @@ pub fn run_auto_sync(
 
         jobs.update_progress(
             &job_id,
-            Some(&format!("Step 3/4: Aligning {} lines ({})…", line_texts.len(), model)),
+            Some("Step 3 of 4: Timing the words…"),
             Some(0.62),
             None,
             Some(&app_handle),
@@ -621,7 +536,7 @@ pub fn run_auto_sync(
         };
 
         // Step 4: Write .prealign.bak, preserve existing ad-lib roles by original line index, save doc & build vocals peaks
-        jobs.update_progress(&job_id, Some("Step 4/4: Saving aligned lyrics…"), Some(0.92), None, Some(&app_handle));
+        jobs.update_progress(&job_id, Some("Step 4 of 4: Saving…"), Some(0.92), None, Some(&app_handle));
         let parsed_aligned = match parse_aligned_lines(&align_data) {
             Ok(l) => l,
             Err(e) => {
@@ -680,8 +595,6 @@ pub fn run_auto_sync(
             project_id: project_id.clone(),
             doc: Some(new_doc),
             meta: Some(updated_meta),
-            sequence: None,
-            karaoke_style: None,
             synced: Some(true),
             reason: Some("before-action".to_string()),
         }) {
@@ -723,18 +636,18 @@ pub fn run_resync_range(
         .read()
         .map_err(|_| "Settings lock poisoned".to_string())?
         .clone();
-    let python_path = bootstrap::resolve_active_python(&settings)?;
+    let python_path = bootstrap::engine_python()?;
     let worker_script = bootstrap::resolve_worker_script(Some(&app))?;
     let store = WorkspaceStore::new(&settings.workspace_dir)?;
     let proj = store.read_project(&params.project_id)?;
     let media_path = store
         .resolve_media_path(&params.project_id, &proj)?
         .filter(|p| p.is_file())
-        .ok_or_else(|| "Attach or relink project media before running Re-Sync.".to_string())?;
+        .ok_or_else(|| "Choose the song file first.".to_string())?;
     let existing_doc = store
         .read_doc(&params.project_id)?
         .filter(|d| !d.lines.is_empty())
-        .ok_or_else(|| "Project has no lyrics to re-sync.".to_string())?;
+        .ok_or_else(|| "Add lyrics first.".to_string())?;
 
     let first = params.first_line.min(params.last_line);
     let last = params.first_line.max(params.last_line);
@@ -749,14 +662,14 @@ pub fn run_resync_range(
 
     let indexed_range = collect_non_empty_range(&existing_doc.lines, first, last);
     if indexed_range.is_empty() {
-        return Err("Selected line range has no non-empty lyric lines to re-sync.".to_string());
+        return Err("The selected lines have no words.".to_string());
     }
 
     let project_dir = store.project_dir(&params.project_id)?;
     let (job, cancel) = state.jobs.create_job(
         "resync",
         &params.project_id,
-        format!("Re-syncing lines {}–{}…", first + 1, last + 1),
+        "Getting ready…",
         Some(&app),
     );
     let job_id = job.id.clone();
@@ -800,7 +713,7 @@ pub fn run_resync_range(
 
         // Ensure isolated vocals exist (separate on-demand if missing)
         if !vocals_path.is_file() {
-            jobs.update_progress(&job_id, Some("Extracting source audio…"), Some(0.10), None, Some(&app_handle));
+            jobs.update_progress(&job_id, Some("Reading the song…"), Some(0.10), None, Some(&app_handle));
             let mp = media_path.clone();
             let wp = wav_path.clone();
             if let Err(e) = tokio::task::spawn_blocking(move || ffmpeg::extract_audio(&mp, &wp))
@@ -813,7 +726,7 @@ pub fn run_resync_range(
             if cancel.load(Ordering::SeqCst) {
                 return;
             }
-            jobs.update_progress(&job_id, Some("Separating vocals (htdemucs)…"), Some(0.20), None, Some(&app_handle));
+            jobs.update_progress(&job_id, Some("Finding the vocals…"), Some(0.20), None, Some(&app_handle));
             let sep_payload = json!({
                 "cmd": "separate",
                 "wav_path": wav_path.to_string_lossy(),
@@ -875,11 +788,7 @@ pub fn run_resync_range(
         let excerpt = work_dir.join(format!("range_{}_{}.wav", first, last));
         jobs.update_progress(
             &job_id,
-            Some(&format!(
-                "Cutting vocals {:.1}s–{:.1}s…",
-                window_start as f64 / 1000.0,
-                window_end as f64 / 1000.0
-            )),
+            Some("Listening to those lines…"),
             Some(0.60),
             None,
             Some(&app_handle),
@@ -899,7 +808,7 @@ pub fn run_resync_range(
 
         jobs.update_progress(
             &job_id,
-            Some(&format!("Aligning {} line(s) ({})…", target_texts.len(), model)),
+            Some("Timing the words…"),
             Some(0.72),
             None,
             Some(&app_handle),
@@ -986,8 +895,6 @@ pub fn run_resync_range(
             project_id: project_id.clone(),
             doc: Some(updated_doc),
             meta: None,
-            sequence: None,
-            karaoke_style: None,
             synced: Some(true),
             reason: Some("before-action".to_string()),
         }) {
@@ -1027,7 +934,7 @@ pub fn download_media_url(
 ) -> Result<JobInfo, String> {
     let trimmed = url.trim().to_string();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err("Enter a full http(s):// media URL".to_string());
+        return Err("Paste a full link that starts with http".to_string());
     }
 
     let settings = state
@@ -1035,7 +942,7 @@ pub fn download_media_url(
         .read()
         .map_err(|_| "Settings lock poisoned".to_string())?
         .clone();
-    let python_path = bootstrap::resolve_active_python(&settings)?;
+    let python_path = bootstrap::engine_python()?;
     let worker_script = bootstrap::resolve_worker_script(Some(&app))?;
     let store = WorkspaceStore::new(&settings.workspace_dir)?;
     let project_dir = store.project_dir(&project_id)?;
@@ -1043,7 +950,7 @@ pub fn download_media_url(
     let (job, cancel) =
         state
             .jobs
-            .create_job("download", &project_id, "Downloading media URL…", Some(&app));
+            .create_job("download", &project_id, "Starting the download…", Some(&app));
     let job_id = job.id.clone();
     let jobs = Arc::clone(&state.jobs);
     let supervisor = Arc::clone(&state.supervisor);
@@ -1100,7 +1007,7 @@ pub fn download_media_url(
         };
         let file_path = PathBuf::from(file_path_str);
 
-        jobs.update_progress(&job_id, Some("Attaching downloaded media…"), Some(0.97), None, Some(&app_handle));
+        jobs.update_progress(&job_id, Some("Adding the song…"), Some(0.97), None, Some(&app_handle));
         let pid_c = project_id.clone();
         let ws_c = workspace_dir.clone();
         let fp_c = file_path.clone();
@@ -1115,8 +1022,6 @@ pub fn download_media_url(
                     project_id: pid_c,
                     doc: None,
                     meta: Some(proj.meta.clone()),
-                    sequence: None,
-                    karaoke_style: None,
                     synced: None,
                     reason: None,
                 })?;

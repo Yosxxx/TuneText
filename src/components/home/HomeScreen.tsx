@@ -7,12 +7,10 @@ import {
   Film,
   FolderOpen,
   FolderPlus,
-  Link2,
   Loader2,
   Music,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -37,7 +35,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
+import { getAiStatus } from '@/lib/aiStatus'
 import { logAction, logError } from '@/lib/logger'
+import { reportAiError, trackJob } from '@/lib/syncController'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { useJobsStore } from '@/store/jobsStore'
@@ -87,14 +87,14 @@ export function HomeScreen() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-base font-semibold tracking-tight text-foreground">
-                Studio Projects
+                Your projects
               </h1>
               <Badge variant="outline" className="font-timecode">
                 {projects.length}
               </Badge>
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Word-level lyric synchronization, dual-stem vocal alignment, and NVENC karaoke mastering.
+              Time song lyrics word by word, then export them.
             </p>
           </div>
 
@@ -108,7 +108,7 @@ export function HomeScreen() {
               }}
             >
               <FolderPlus />
-              New Project
+              New project
             </Button>
           </div>
         </div>
@@ -131,22 +131,12 @@ export function HomeScreen() {
             </div>
             <div className="space-y-0.5">
               <div className="text-xs font-medium text-foreground">
-                Create a new studio project from local audio or video
+                Start with a song
               </div>
               <div className="text-[11px] text-muted-foreground">
-                Supports <span className="text-foreground/80">.mp3 · .flac · .wav · .m4a · .ogg</span> and{' '}
-                <span className="text-foreground/80">.mp4 · .mkv · .webm · .mov</span> · Auto-extracts ID3/FLAC/MP4 tags &amp; cover art
+                Works with <span className="text-foreground/80">.mp3 · .flac · .wav · .m4a · .ogg</span> and{' '}
+                <span className="text-foreground/80">.mp4 · .mkv · .webm · .mov</span>
               </div>
-            </div>
-            <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1 rounded border border-border bg-surface-recessed px-2 py-0.5">
-                <Link2 className="size-2.5 text-track-word" />
-                Zero-copy Link in-place default
-              </span>
-              <span className="inline-flex items-center gap-1 rounded border border-border bg-surface-recessed px-2 py-0.5">
-                <Sparkles className="size-2.5 text-playhead" />
-                LRCLIB.net &amp; AI Auto-Sync ready
-              </span>
             </div>
           </button>
 
@@ -155,7 +145,7 @@ export function HomeScreen() {
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <h2 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  Recent Projects
+                  Recent projects
                 </h2>
                 {projectsLoading && (
                   <Loader2 className="size-3 animate-spin text-muted-foreground" />
@@ -168,7 +158,7 @@ export function HomeScreen() {
                   <Input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter title, artist, album…"
+                    placeholder="Search projects…"
                     className="h-6 pl-7 text-[11px]"
                   />
                 </div>
@@ -179,7 +169,7 @@ export function HomeScreen() {
                     logAction('home', 'refreshProjects')
                     void refreshProjects()
                   }}
-                  title="Refresh project list"
+                  title="Refresh"
                 >
                   <RefreshCw className={cn('size-3', projectsLoading && 'animate-spin')} />
                 </Button>
@@ -192,13 +182,13 @@ export function HomeScreen() {
                 <Disc3 className="mb-2.5 size-7 text-muted-foreground/50" />
                 <div className="text-xs font-medium text-foreground">
                   {projects.length === 0
-                    ? 'No TuneText projects yet'
-                    : 'No projects match your filter'}
+                    ? 'No projects yet'
+                    : 'Nothing found'}
                 </div>
                 <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
                   {projects.length === 0
-                    ? 'Start a new audio or video project above to begin syncing lyrics.'
-                    : 'Try a different search term or clear the filter.'}
+                    ? 'Start with a song above.'
+                    : 'Try another word.'}
                 </p>
                 {projects.length === 0 && (
                   <div className="mt-4 flex items-center gap-2">
@@ -210,7 +200,7 @@ export function HomeScreen() {
                       }}
                     >
                       <FolderPlus />
-                      New Project
+                      New project
                     </Button>
                   </div>
                 )}
@@ -250,24 +240,32 @@ export function HomeScreen() {
         onOpenChange={setNewProjectOpen}
         onCreate={async (payload) => {
           const { mediaUrlInput, ...createParams } = payload
+          const { engineStatus, jobs } = useJobsStore.getState()
+          if (mediaUrlInput && isTauriRuntime() && getAiStatus(engineStatus, jobs) === 'setup') {
+            // Links are downloaded by the same install that runs AI. Keep the form as it is.
+            toast.info('Downloading from a link needs the AI setup first.')
+            useUiStore.getState().setEngineSetupOpen(true)
+            return false
+          }
           const res = await createProject(createParams)
           if (res) {
             setNewProjectOpen(false)
             if (mediaUrlInput && isTauriRuntime()) {
               try {
                 const job = await tauriApi.downloadMediaUrl(res.project.id, mediaUrlInput)
-                useJobsStore.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }))
+                trackJob(job)
                 logAction('home', 'startUrlDownload', {
                   projectId: res.project.id,
                   jobId: job.id,
                 })
-                toast.success('Downloading media URL in background…')
+                toast.success('Downloading the song…')
               } catch (err) {
                 logError('home', 'startUrlDownloadFailed', err, { projectId: res.project.id })
-                toast.error(`URL download failed to start: ${String(err)}`)
+                reportAiError('Could not start the download', err)
               }
             }
           }
+          return Boolean(res)
         }}
       />
     </div>
@@ -334,7 +332,7 @@ export function ProjectCard({
               )}
             </div>
             <span className="text-[10px] font-medium tracking-wider uppercase">
-              {isVideo ? 'Video Sequence' : 'Audio Stage'}
+              {isVideo ? 'Video' : 'Song'}
             </span>
           </div>
         )}
@@ -358,7 +356,7 @@ export function ProjectCard({
           {project.media_missing && (
             <Badge variant="warning" className="bg-background/90">
               <AlertTriangle />
-              Missing Media
+              Song file missing
             </Badge>
           )}
           {project.duration_ms > 0 && (
@@ -436,7 +434,7 @@ export function NewProjectModal({
     mediaPath?: string | null
     mediaMode: MediaMode
     mediaUrlInput?: string | null
-  }) => Promise<void>
+  }) => Promise<boolean>
 }) {
   const [sourceKind, setSourceKind] = useState<'file' | 'url'>('file')
   const [mediaPath, setMediaPath] = useState<string>('')
@@ -484,7 +482,7 @@ export function NewProjectModal({
     try {
       const selected = await openDialog({
         multiple: false,
-        title: 'Select Audio or Video File',
+        title: 'Choose a song or video',
         filters: [
           {
             name: 'Audio & Video Media',
@@ -510,12 +508,12 @@ export function NewProjectModal({
         const base = basenameNoExt(selected)
         setTitle(base)
         setName(base)
-        toast.warning(`Could not read embedded tags: ${String(err)}`)
+        toast.warning(`Could not read the song details: ${String(err)}`)
       } finally {
         setExtracting(false)
       }
     } catch (err) {
-      toast.error(`File picker failed: ${String(err)}`)
+      toast.error(`Could not open the file picker: ${String(err)}`)
     }
   }
 
@@ -530,7 +528,7 @@ export function NewProjectModal({
     })
     setSubmitting(true)
     try {
-      await onCreate({
+      const created = await onCreate({
         name: finalName,
         meta: {
           title: title.trim() || finalName,
@@ -542,7 +540,7 @@ export function NewProjectModal({
         mediaMode: sourceKind === 'url' ? 'copied' : 'linked',
         mediaUrlInput: sourceKind === 'url' ? mediaUrlInput.trim() || null : null,
       })
-      reset()
+      if (created) reset()
     } finally {
       setSubmitting(false)
     }
@@ -558,9 +556,9 @@ export function NewProjectModal({
     >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>New Studio Project</DialogTitle>
+          <DialogTitle>New project</DialogTitle>
           <DialogDescription>
-            Choose a local audio or video track to extract metadata automatically, or create an empty project.
+            Pick a song. TuneText fills in the title and artist when it can.
           </DialogDescription>
         </DialogHeader>
 
@@ -569,7 +567,7 @@ export function NewProjectModal({
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-medium text-muted-foreground">
-                Source Media (Audio, Video, or URL)
+                Song
               </label>
               <div className="flex items-center rounded border border-border bg-surface-recessed p-0.5 text-[10px]">
                 <button
@@ -582,7 +580,7 @@ export function NewProjectModal({
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Local File
+                  File
                 </button>
                 <button
                   type="button"
@@ -594,7 +592,7 @@ export function NewProjectModal({
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  Media URL (yt-dlp)
+                  Link
                 </button>
               </div>
             </div>
@@ -604,7 +602,7 @@ export function NewProjectModal({
                 <Input
                   value={mediaPath}
                   onChange={(e) => setMediaPath(e.target.value)}
-                  placeholder="No file selected — click Browse…"
+                  placeholder="No file chosen"
                   className="font-timecode flex-1 text-[11px]"
                 />
                 <Button
@@ -626,7 +624,7 @@ export function NewProjectModal({
                   className="font-timecode text-[11px]"
                 />
                 <span className="text-[10px] text-muted-foreground">
-                  Downloads inside the project folder via yt-dlp (up to 1080p MP4 with automatic 403 fallback).
+                  Paste a YouTube link. The download runs while you work.
                 </span>
               </div>
             )}
@@ -641,7 +639,7 @@ export function NewProjectModal({
                     {fmtDurationShort(tags.duration_ms)}
                   </Badge>
                 )}
-                {tags.has_cover_art && <Badge variant="success">Embedded Cover Art</Badge>}
+                {tags.has_cover_art && <Badge variant="success">Has cover art</Badge>}
                 {tags.width && tags.height && (
                   <Badge variant="outline" className="font-timecode">
                     {tags.width}×{tags.height}
@@ -655,12 +653,12 @@ export function NewProjectModal({
           <div className="grid grid-cols-2 gap-2.5">
             <div className="col-span-2 flex flex-col gap-1">
               <label className="text-[11px] font-medium text-muted-foreground">
-                Project Name
+                Project name
               </label>
               <Input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Artist - Track Title"
+                placeholder="Artist - Song title"
               />
             </div>
 
@@ -687,7 +685,7 @@ export function NewProjectModal({
               <Input
                 value={album}
                 onChange={(e) => setAlbum(e.target.value)}
-                placeholder="Optional album"
+                placeholder="Optional"
               />
             </div>
 
@@ -724,7 +722,7 @@ export function NewProjectModal({
             </Button>
             <Button type="submit" disabled={submitting}>
               {submitting ? <Loader2 className="animate-spin" /> : <FolderPlus />}
-              Create &amp; Open Studio
+              Create project
             </Button>
           </DialogFooter>
         </form>

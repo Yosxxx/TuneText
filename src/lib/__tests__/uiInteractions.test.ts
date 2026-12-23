@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type * as ReactTypes from 'react'
 import type { ProjectBundle, ProjectSummary } from '../../types/project.ts'
-import { DEFAULT_KARAOKE_STYLE, type LyricsDoc } from '../../types/lyrics.ts'
+import type { LyricsDoc } from '../../types/lyrics.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..', '..', '..')
@@ -54,8 +54,10 @@ interface BundledUiHarness {
     jobs: Record<string, unknown>,
     dismissedIds: ReadonlySet<string>,
   ) => { id: string; status: string; progress: number } | null
-  ProjectSyncPanel: ReactTypes.ComponentType<Record<string, unknown>>
+  SyncPanel: ReactTypes.ComponentType<Record<string, unknown>>
   EngineSetupDialog: ReactTypes.ComponentType<Record<string, unknown>>
+  AddLyricsBody: ReactTypes.ComponentType<Record<string, unknown>>
+  SyncBanner: ReactTypes.ComponentType<Record<string, unknown>>
   ProgramPanel: ReactTypes.ComponentType<Record<string, unknown>>
   useProjectStore: {
     setState: (partial: Record<string, unknown>) => void
@@ -83,7 +85,7 @@ interface BundledUiHarness {
 
 const g = globalThis as Record<string, unknown>
 
-function makeMockBundle(sweep: 'k' | 'kf' = 'kf'): ProjectBundle {
+function makeMockBundle(): ProjectBundle {
   const doc: LyricsDoc = {
     version: '1.0',
     metadata: {
@@ -139,22 +141,18 @@ function makeMockBundle(sweep: 'k' | 'kf' = 'kf'): ProjectBundle {
         album: 'Test Album',
         language: 'en',
       },
-      sequence: {
-        preset: '16:9',
-        width: 1920,
-        height: 1080,
-        fit: 'contain',
-        audio_bg_style: 'blurred-art',
-      },
-      karaoke_style: {
-        ...DEFAULT_KARAOKE_STYLE,
-        sweep,
-      },
     },
     doc,
     has_vocals: true,
     media_server_port: 0,
   }
+}
+
+/** What a user can read: text, tooltips, labels and placeholders, without class names or styles. */
+function readableText(html: string): string {
+  const attrs = [...html.matchAll(/\s(?:title|aria-label|placeholder)="([^"]*)"/g)].map((m) => m[1])
+  const text = html.replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ')
+  return [text, ...attrs].join(' ')
 }
 
 function resolveTsFile(basePath: string): string | null {
@@ -201,8 +199,10 @@ describe('UI component interaction and regression checks (real React SSR via esb
         DownloadProgressWidget,
         selectDownloadJob,
       } from '@/components/shell/DownloadProgressWidget'
-      import { ProjectSyncPanel } from '@/components/workspace/panels/ProjectSyncPanel'
+      import { SyncPanel } from '@/components/workspace/panels/SyncPanel'
       import { EngineSetupDialog } from '@/components/dialogs/EngineSetupDialog'
+      import { AddLyricsBody } from '@/components/dialogs/AddLyricsDialog'
+      import { SyncBanner } from '@/components/shell/SyncBanner'
       import { ProgramPanel } from '@/components/workspace/panels/ProgramPanel'
       import { useProjectStore } from '@/store/projectStore'
       import { useEditorStore } from '@/store/editorStore'
@@ -226,8 +226,10 @@ describe('UI component interaction and regression checks (real React SSR via esb
         ToolStrip,
         DownloadProgressWidget,
         selectDownloadJob,
-        ProjectSyncPanel,
+        SyncPanel,
         EngineSetupDialog,
+        AddLyricsBody,
+        SyncBanner,
         ProgramPanel,
         useProjectStore,
         useEditorStore,
@@ -370,7 +372,8 @@ describe('UI component interaction and regression checks (real React SSR via esb
     ui.useUiStore.setState({
       view: 'home',
       activeTool: 'select',
-      lyricSyncerSource: 'both',
+      addLyricsOpen: false,
+      pendingExport: null,
       karaokePreview: true,
       newProjectOpen: false,
       engineSetupOpen: false,
@@ -382,14 +385,13 @@ describe('UI component interaction and regression checks (real React SSR via esb
         device: 'CUDA',
         model: 'large-v3-turbo',
         vram_mb: null,
-        nvenc_available: true,
         ffmpeg_path: null,
       },
     })
     ui.clearAppLogs()
   })
 
-  it('Titlebar View/Sequence/Window menus render without MenuGroupContext crash when activeBundle is null, and ErrorBoundary logs errors', () => {
+  it('Titlebar menus render without MenuGroupContext crash when activeBundle is null, and ErrorBoundary logs errors', () => {
     const {
       React,
       renderToStaticMarkup,
@@ -417,16 +419,22 @@ describe('UI component interaction and regression checks (real React SSR via esb
       )
     }, /MenuGroupContext is missing/)
 
-    // Positive check: Titlebar before project creation renders View, Sequence, and Window menus safely
+    // Positive check: Titlebar before project creation renders its menus safely
     const html = renderToStaticMarkup(React.createElement(Titlebar))
     assert.match(html, />View</)
-    assert.match(html, />Sequence</)
     assert.match(html, />Window</)
-    assert.match(html, /Workspace Presets/)
-    assert.match(html, /Stage Aspect Preset/)
-    assert.match(html, /Reset Dock Layout/)
-    assert.match(html, /Tools/)
-    assert.match(html, /Fit Timeline to Song/)
+    assert.match(html, /Reset layout/)
+    assert.match(html, /Show whole song/)
+    assert.match(html, /Add lyrics…/)
+    assert.match(html, /AI ready/)
+    assert.match(html, /\.yaml/)
+    assert.match(html, /\.md/)
+    assert.match(html, /\.txt/)
+    assert.doesNotMatch(html, /\.(?:lrc|elrc|ass|srt|vtt|mp4)\b/i)
+    assert.doesNotMatch(
+      readableText(html),
+      /Sequence|Preset|Command Palette|VRAM|NVENC|CUDA|large-v3|stem|studio/i,
+    )
     assert.doesNotMatch(html, /Legacy LyricSyncer/i)
 
     // ErrorBoundary catches render errors via getDerivedStateFromError + logs via componentDidCatch
@@ -445,30 +453,30 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.equal(logs[0].action, 'ErrorBoundary')
 
     const fallbackHtml = renderToStaticMarkup(boundary.render())
-    assert.match(fallbackHtml, /Something went wrong in TuneText Studio/)
+    assert.match(fallbackHtml, /Something went wrong in TuneText/)
     assert.match(fallbackHtml, /Simulated render crash/)
     assert.match(fallbackHtml, /Back to Home/)
-    assert.match(fallbackHtml, /Reload Studio/)
+    assert.match(fallbackHtml, /Reload TuneText/)
   })
 
   it('HomeScreen renders header, NewProjectModal omits Media Storage Mode, and ProjectCard uses object-cover thumbnails', () => {
     const { React, renderToStaticMarkup, HomeScreen, NewProjectModal, ProjectCard } = ui
 
     const homeHtml = renderToStaticMarkup(React.createElement(HomeScreen))
-    assert.match(homeHtml, /Studio Projects/)
-    assert.match(homeHtml, /Recent Projects/)
-    assert.match(homeHtml, /New Project/)
+    assert.match(homeHtml, /Your projects/)
+    assert.match(homeHtml, /Recent projects/)
+    assert.match(homeHtml, /New project/)
     assert.doesNotMatch(homeHtml, /Legacy LyricSyncer/i)
-    assert.doesNotMatch(homeHtml, /Import Legacy/i)
+    assert.doesNotMatch(homeHtml, /Import Legacy|NVENC|dual-stem|karaoke|yt-dlp/i)
 
     const modalHtml = renderToStaticMarkup(
       React.createElement(NewProjectModal, {
         open: true,
         onOpenChange: () => {},
-        onCreate: async () => {},
+        onCreate: async () => true,
       }),
     )
-    assert.match(modalHtml, /New Studio Project/)
+    assert.match(modalHtml, /New project/)
     assert.doesNotMatch(modalHtml, /Media Storage Mode/i)
     assert.doesNotMatch(modalHtml, /Copy into project/i)
 
@@ -503,28 +511,27 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.doesNotMatch(cardHtml, /h-20 w-20/)
   })
 
-  it('ToolsPanel renders V A B C H independently and ToolStrip does NOT render V A B C H', () => {
+  it('ToolsPanel renders Select, Shift and Split only, and ToolStrip renders no tools', () => {
     const { React, renderToStaticMarkup, ToolsPanel, ToolStrip } = ui
 
     const toolsHtml = renderToStaticMarkup(React.createElement(ToolsPanel))
     assert.match(toolsHtml, /role="toolbar"/)
-    for (const toolId of ['select', 'forward', 'ripple', 'razor', 'hand']) {
+    for (const toolId of ['select', 'shift', 'split']) {
       assert.match(toolsHtml, new RegExp(`data-tool="${toolId}"`))
     }
-    for (const key of ['V', 'A', 'B', 'C', 'H']) {
+    for (const key of ['V', 'A', 'C']) {
       assert.match(toolsHtml, new RegExp(`data-shortcut="${key}"`))
     }
+
+    assert.equal(toolsHtml.match(/data-tool=/g)?.length, 3)
 
     const stripHtml = renderToStaticMarkup(React.createElement(ToolStrip))
     assert.match(stripHtml, /Snap/)
     assert.match(stripHtml, /Follow/)
-    assert.match(stripHtml, /Mix/)
+    assert.match(stripHtml, /Song/)
     assert.match(stripHtml, /Fit/)
     assert.doesNotMatch(stripHtml, /data-tool=/)
-    assert.doesNotMatch(stripHtml, /Track Forward/)
-    assert.doesNotMatch(stripHtml, /Ripple Trim/)
-    assert.doesNotMatch(stripHtml, /Razor Split/)
-    assert.doesNotMatch(stripHtml, /Hand Pan/)
+    assert.doesNotMatch(readableText(stripHtml), /stem|px\/s/i)
   })
 
   it('DownloadProgressWidget renders collapsed bottom-right circular progress ring by default and percentage bar when expanded', () => {
@@ -579,16 +586,84 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.match(expandedHtml, /Dismiss/)
   })
 
-  it('ProjectSyncPanel, EngineSetupDialog, and ProgramPanel render Lyric Settings, syncer choice, simplified setup, scrub bar, and normal preview lyrics', () => {
-    const {
-      React,
-      renderToStaticMarkup,
-      ProjectSyncPanel,
-      EngineSetupDialog,
-      ProgramPanel,
-    } = ui
+  it('SyncPanel shows song details, plain quality choices and one main button', () => {
+    const { React, renderToStaticMarkup, SyncPanel } = ui
+    const render = () => renderToStaticMarkup(React.createElement(SyncPanel))
+    const bundle = makeMockBundle()
+    ui.useProjectStore.setState({ activeBundle: bundle, activeProject: bundle.project })
 
-    const bundle = makeMockBundle('k')
+    assert.match(render(), /Add lyrics</)
+
+    ui.useEditorStore.getState().loadDoc(bundle.doc, true)
+    const html = render()
+    for (const label of ['Title', 'Artist', 'Album', 'Language', 'Fast', 'Balanced', 'Best']) {
+      assert.match(html, new RegExp(`>${label}<`))
+    }
+    assert.match(html, /aria-pressed="true"[^>]*>Balanced</)
+    assert.match(html, /Sync lyrics</)
+    assert.doesNotMatch(
+      readableText(html),
+      /whisper|large-v3|turbo|CUDA|VRAM|stem|LRCLIB|Karaoke|Font/i,
+    )
+  })
+
+  it('shows progress, the lock notice and Cancel while a sync runs', () => {
+    const { React, renderToStaticMarkup, SyncBanner, SyncPanel } = ui
+    const bundle = makeMockBundle()
+    ui.useProjectStore.setState({ activeBundle: bundle, activeProject: bundle.project })
+    ui.useEditorStore.getState().loadDoc(bundle.doc, true)
+    assert.equal(renderToStaticMarkup(React.createElement(SyncBanner)), '')
+
+    ui.useJobsStore.setState({
+      jobs: {
+        s1: {
+          id: 's1',
+          kind: 'sync',
+          project_id: bundle.project.id,
+          status: 'running',
+          progress: 0.4,
+          step: 'Step 3 of 4: Timing the words…',
+          log: [],
+          error: null,
+          elapsed_sec: 5,
+        },
+      },
+    })
+    const banner = renderToStaticMarkup(React.createElement(SyncBanner))
+    assert.match(banner, /Timing the words/)
+    assert.match(banner, /40%/)
+    assert.match(banner, /Lyrics are locked/)
+    assert.match(banner, /Cancel/)
+    assert.match(renderToStaticMarkup(React.createElement(SyncPanel)), /Cancel sync/)
+  })
+
+  it('AI setup is one button with no technical choices', () => {
+    const { React, renderToStaticMarkup, EngineSetupDialog } = ui
+    ui.useJobsStore.setState({
+      engineStatus: { state: 'unconfigured', device: 'auto', model: null, vram_mb: null, ffmpeg_path: null },
+    })
+    const html = renderToStaticMarkup(
+      React.createElement(EngineSetupDialog, { open: true, onOpenChange: () => {} }),
+    )
+    assert.match(html, /Set up AI/)
+    assert.match(html, /several gigabytes/)
+    assert.doesNotMatch(html, /Python|CUDA|VRAM|torch|whisper|demucs|LyricSyncer|LRCLIB/i)
+  })
+
+  it('Add Lyrics offers paste, file and online search in one window', () => {
+    const { React, renderToStaticMarkup, AddLyricsBody } = ui
+    g.__TT_KEEP_MOUNTED_TABS__ = true
+    const html = renderToStaticMarkup(React.createElement(AddLyricsBody, { onDone: () => {} }))
+    assert.match(html, />Paste</)
+    assert.match(html, />Open file</)
+    assert.match(html, />Search online</)
+    assert.match(html, /<textarea/)
+    assert.match(html, /Choose a file/)
+  })
+
+  it('ProgramPanel plays, scrubs and highlights only the word being sung', () => {
+    const { React, renderToStaticMarkup, ProgramPanel } = ui
+    const bundle = makeMockBundle()
     ui.useProjectStore.setState({
       activeBundle: bundle,
       activeProject: bundle.project,
@@ -596,58 +671,22 @@ describe('UI component interaction and regression checks (real React SSR via esb
     })
     ui.useEditorStore.getState().loadDoc(bundle.doc, true)
     ui.usePlaybackStore.getState().setDurationMs(120_000)
-    ui.usePlaybackStore.getState().seekTo(1250)
+    ui.usePlaybackStore.getState().seekTo(1100)
 
-    g.__TT_KEEP_MOUNTED_TABS__ = true
-    const syncPanelHtml = renderToStaticMarkup(React.createElement(ProjectSyncPanel))
-    assert.match(syncPanelHtml, /Lyric Syncer Source/)
-    assert.match(syncPanelHtml, />Both</)
-    assert.match(syncPanelHtml, />Custom</)
-    assert.match(syncPanelHtml, />LRCLIB</)
-    assert.match(syncPanelHtml, /background vocals/)
-    assert.match(syncPanelHtml, /Lyric Settings/)
-    assert.match(syncPanelHtml, /#FFFFFF/)
-    assert.match(syncPanelHtml, /Highlight by Word/)
-    assert.match(syncPanelHtml, /Karaoke Mode/)
-    assert.doesNotMatch(syncPanelHtml, /Compute Device/)
-
-    const engineHtml = renderToStaticMarkup(
-      React.createElement(EngineSetupDialog, { open: true, onOpenChange: () => {} }),
-    )
-    assert.match(engineHtml, /AI Alignment Engine/)
-    assert.match(engineHtml, /Auto-free: 5 min/)
-    assert.match(engineHtml, /Python Environment/)
-    assert.match(engineHtml, /Save/)
-
-    // ProgramPanel in Highlight by Word ('k') mode
     g.__TT_FORCE_OPEN_SELECTS__ = true
-    const programWordHtml = renderToStaticMarkup(React.createElement(ProgramPanel))
-    assert.match(programWordHtml, /data-testid="program-scrub-bar"/)
-    assert.match(programWordHtml, /role="slider"/)
-    assert.match(programWordHtml, /data-testid="program-duration"/)
-    assert.match(programWordHtml, /02:00\.000/)
-    assert.match(programWordHtml, /aria-label="Current playback timecode"/)
-    assert.match(programWordHtml, /aria-label="Playback speed"/)
-    assert.match(programWordHtml, /0\.5×/)
-    assert.match(programWordHtml, /1\.5×/)
-    assert.match(programWordHtml, /2×/)
+    const html = renderToStaticMarkup(React.createElement(ProgramPanel))
+    assert.match(html, /data-testid="program-scrub-bar"/)
+    assert.match(html, /role="slider"/)
+    assert.match(html, /data-testid="program-duration"/)
+    assert.match(html, /02:00\.000/)
+    assert.match(html, /aria-label="Current playback timecode"/)
+    assert.match(html, /aria-label="Playback speed"/)
+    assert.match(html, /0\.5×/)
+    assert.match(html, /1\.5×/)
 
-    const overlayStart = programWordHtml.indexOf('data-testid="program-lyrics-overlay"')
-    assert.ok(overlayStart !== -1, 'program lyrics overlay must render')
-    const overlaySnippet = programWordHtml.slice(overlayStart, overlayStart + 2500)
-    assert.match(overlaySnippet, /font-normal/)
-    assert.match(overlaySnippet, /font-weight:400/)
-    assert.doesNotMatch(overlaySnippet, /text-white\/25|text-white\/45|opacity-85/)
-    assert.doesNotMatch(overlaySnippet, /-webkit-text-fill-color/i)
-
-    // ProgramPanel in Karaoke ('kf') mode must never combine -webkit-text-fill-color:transparent with text-shadow
-    const karaokeBundle = makeMockBundle('kf')
-    ui.useProjectStore.setState({
-      activeBundle: karaokeBundle,
-      activeProject: karaokeBundle.project,
-    })
-    const programKaraokeHtml = renderToStaticMarkup(React.createElement(ProgramPanel))
-    assert.match(programKaraokeHtml, /clip-path:inset\(/)
-    assert.doesNotMatch(programKaraokeHtml, /-webkit-text-fill-color/i)
+    assert.match(html, /data-testid="program-lyrics-overlay"/)
+    assert.match(html, /color:#FACC15">Hello /)
+    assert.match(html, /color:#FFFFFF">world/)
+    assert.doesNotMatch(readableText(html), /16:9|Karaoke|Aspect|Stem/i)
   })
 })

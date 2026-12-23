@@ -8,7 +8,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
-  AudioLines,
   Disc3,
   Pause,
   Play,
@@ -18,7 +17,6 @@ import {
   SkipForward,
   Subtitles,
 } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -28,30 +26,27 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { soundEngine, soundEngineActiveForStem } from '@/engine/audio/soundEngine'
-import { fmtTimeMs, lyricFontCss } from '@/lib/format'
+import { fmtTimeMs } from '@/lib/format'
 import type { TimingIssue } from '@/lib/issues'
 import { logAction } from '@/lib/logger'
-import { computeWordRenderState, sweepToSyncMode } from '@/lib/lyricSync'
+import { isWordActive } from '@/lib/lyricSync'
 import { isTauriRuntime, mediaUrl } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
-import type { KaraokeStyle, Line } from '@/types/lyrics'
-import type { SequencePreset } from '@/types/project'
+import type { Line } from '@/types/lyrics'
 
 interface ActiveLineIndices {
   leadIdx: number | null
   bgIdx: number | null
-  nextIdx: number | null
 }
 
-interface WordSpanPair {
-  base: HTMLSpanElement | null
-  overlay: HTMLSpanElement | null
-}
+type WordSpan = HTMLSpanElement | null
 
+const LYRIC_COLOR = '#FFFFFF'
+const ACTIVE_LYRIC_COLOR = '#FACC15'
 const SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const
 const SCRUB_PAD = 10
 const SCRUB_RULER_BASE = 14
@@ -61,29 +56,9 @@ function getReadyStemSig(): string {
   return `${soundEngine.isReady('mix') ? '1' : '0'}:${soundEngine.isReady('vocals') ? '1' : '0'}`
 }
 
-function getAspectRatio(preset: SequencePreset, width?: number | null, height?: number | null): string {
-  switch (preset) {
-    case '16:9':
-      return '16 / 9'
-    case '9:16':
-      return '9 / 16'
-    case '1:1':
-      return '1 / 1'
-    case '4:5':
-      return '4 / 5'
-    case 'custom':
-    case 'match':
-      if (width && height && width > 0 && height > 0) {
-        return `${width} / ${height}`
-      }
-      return '16 / 9'
-  }
-}
-
 function findActiveLineIndices(lines: Line[], ms: number): ActiveLineIndices {
   let leadIdx: number | null = null
   let bgIdx: number | null = null
-  let nextIdx: number | null = null
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
@@ -94,11 +69,9 @@ function findActiveLineIndices(lines: Line[], ms: number): ActiveLineIndices {
       } else if (leadIdx === null) {
         leadIdx = i
       }
-    } else if (nextIdx === null && line.role !== 'bg' && line.start_ms > ms) {
-      nextIdx = i
     }
   }
-  return { leadIdx, bgIdx, nextIdx }
+  return { leadIdx, bgIdx }
 }
 
 function getWordEndMs(line: Line, wordIdx: number): number {
@@ -137,47 +110,26 @@ function readCssToken(name: string, fallback: string): string {
   return val || fallback
 }
 
-function applyLineSweepToRefs(
+function highlightLine(
   line: Line | null,
   ms: number,
-  style: KaraokeStyle,
-  spanPairs: Array<WordSpanPair | undefined>,
-  fallbackEl: HTMLDivElement | null,
+  spans: WordSpan[],
+  lineEl: HTMLDivElement | null,
 ): void {
   if (!line) return
-  const baseColor = style.base_color || '#FFFFFF'
-  const activeColor = style.active_color || '#FACC15'
-  const mode = sweepToSyncMode(style.sweep)
   const words = line.words ?? []
-
   if (words.length === 0) {
-    if (fallbackEl) {
-      const isActive = ms >= line.start_ms && ms < line.end_ms
-      fallbackEl.style.color = isActive ? activeColor : baseColor
+    if (lineEl) {
+      const active = ms >= line.start_ms && ms < line.end_ms
+      lineEl.style.color = active ? ACTIVE_LYRIC_COLOR : LYRIC_COLOR
     }
     return
   }
-
   for (let idx = 0; idx < words.length; idx++) {
-    const pair = spanPairs[idx]
-    if (!pair) continue
-    const w = words[idx]
-    const wEnd = getWordEndMs(line, idx)
-    const state = computeWordRenderState(w, wEnd, ms, mode, baseColor, activeColor)
-
-    if (mode === 'word') {
-      if (pair.base) {
-        pair.base.style.color = state.color
-      }
-    } else {
-      if (pair.base) {
-        pair.base.style.color = baseColor
-      }
-      if (pair.overlay) {
-        pair.overlay.style.color = activeColor
-        pair.overlay.style.clipPath = `inset(0 ${100 - state.fillPct}% 0 0)`
-      }
-    }
+    const span = spans[idx]
+    if (!span) continue
+    const active = isWordActive(words[idx], getWordEndMs(line, idx), ms)
+    span.style.color = active ? ACTIVE_LYRIC_COLOR : LYRIC_COLOR
   }
 }
 
@@ -216,8 +168,8 @@ export function ProgramPanel() {
   const startedRateRef = useRef<number>(1)
   const lastLoopWrapPerfRef = useRef<number>(-Infinity)
 
-  const leadWordRefs = useRef<Array<WordSpanPair | undefined>>([])
-  const bgWordRefs = useRef<Array<WordSpanPair | undefined>>([])
+  const leadWordRefs = useRef<WordSpan[]>([])
+  const bgWordRefs = useRef<WordSpan[]>([])
   const leadFallbackRef = useRef<HTMLDivElement | null>(null)
   const bgFallbackRef = useRef<HTMLDivElement | null>(null)
 
@@ -250,16 +202,12 @@ export function ProgramPanel() {
     return Math.max(storeDurationMs, mediaDur, docDur, lastLineEnd, 1000)
   }, [storeDurationMs, media?.duration_ms, doc?.metadata.duration_ms, lines])
 
-  const kStyle = project?.karaoke_style
-
   const linesRef = useRef(lines)
   linesRef.current = lines
   const issuesRef = useRef<TimingIssue[]>(issues)
   issuesRef.current = issues
   const durationMsRef = useRef(durationMs)
   durationMsRef.current = durationMs
-  const kStyleRef = useRef(kStyle)
-  kStyleRef.current = kStyle
   const activeIndicesRef = useRef(activeIndices)
   activeIndicesRef.current = activeIndices
 
@@ -402,30 +350,24 @@ export function ProgramPanel() {
 
     if (
       next.leadIdx !== prev.leadIdx ||
-      next.bgIdx !== prev.bgIdx ||
-      next.nextIdx !== prev.nextIdx
+      next.bgIdx !== prev.bgIdx
     ) {
       activeIndicesRef.current = next
       setActiveIndices(next)
     }
 
-    const style = kStyleRef.current
-    if (style) {
-      applyLineSweepToRefs(
-        next.leadIdx !== null ? currentLines[next.leadIdx] ?? null : null,
-        ms,
-        style,
-        leadWordRefs.current,
-        leadFallbackRef.current,
-      )
-      applyLineSweepToRefs(
-        next.bgIdx !== null ? currentLines[next.bgIdx] ?? null : null,
-        ms,
-        style,
-        bgWordRefs.current,
-        bgFallbackRef.current,
-      )
-    }
+    highlightLine(
+      next.leadIdx !== null ? currentLines[next.leadIdx] ?? null : null,
+      ms,
+      leadWordRefs.current,
+      leadFallbackRef.current,
+    )
+    highlightLine(
+      next.bgIdx !== null ? currentLines[next.bgIdx] ?? null : null,
+      ms,
+      bgWordRefs.current,
+      bgFallbackRef.current,
+    )
   }, [])
 
   // Subscribe to imperative playback clock (zero per-frame React re-renders)
@@ -434,10 +376,10 @@ export function ProgramPanel() {
     return usePlaybackStore.getState().subscribeClock(syncVisualsToClock)
   }, [syncVisualsToClock])
 
-  // Re-sync visuals whenever lines or karaoke style change while paused/playing
+  // Re-sync visuals whenever lines change while paused/playing
   useEffect(() => {
     syncVisualsToClock(usePlaybackStore.getState().getClockMs())
-  }, [lines, kStyle, activeIndices.leadIdx, activeIndices.bgIdx, syncVisualsToClock])
+  }, [lines, activeIndices.leadIdx, activeIndices.bgIdx, syncVisualsToClock])
 
   // Redraw scrub canvas on ResizeObserver & data changes
   useEffect(() => {
@@ -766,34 +708,18 @@ export function ProgramPanel() {
     }
   }
 
-  if (!project || !kStyle) {
+  if (!project) {
     return (
       <div className="flex h-full items-center justify-center bg-surface-recessed text-xs text-muted-foreground">
-        No project loaded
+        Open a project first.
       </div>
     )
   }
 
-  const aspect = getAspectRatio(
-    project.sequence.preset,
-    project.sequence.width ?? media?.width,
-    project.sequence.height ?? media?.height,
-  )
-
-  const overlayPosClass =
-    kStyle.position === 'top'
-      ? 'justify-start'
-      : kStyle.position === 'center'
-        ? 'justify-center'
-        : 'justify-end'
-
   const activeLead = activeIndices.leadIdx !== null ? lines[activeIndices.leadIdx] ?? null : null
   const activeBg = activeIndices.bgIdx !== null ? lines[activeIndices.bgIdx] ?? null : null
-  const nextLead = activeIndices.nextIdx !== null ? lines[activeIndices.nextIdx] ?? null : null
   const initialClockMs = usePlaybackStore.getState().getClockMs()
   const initialMuted = soundEngineActiveForStem(stemMode)
-  const syncMode = sweepToSyncMode(kStyle.sweep)
-  const previewBaseColor = kStyle.base_color || '#FFFFFF'
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-surface-recessed">
@@ -806,8 +732,7 @@ export function ProgramPanel() {
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#141414] p-3"
       >
         <div
-          style={{ aspectRatio: aspect, border: 'none' }}
-          className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded bg-[#1A1A1A] shadow-2xl"
+          className="relative flex size-full items-center justify-center overflow-hidden rounded bg-[#1A1A1A] shadow-2xl"
         >
           {/* Video OR Audio-Only Studio Backdrop */}
           {isVideo && mediaSrc ? (
@@ -825,10 +750,7 @@ export function ProgramPanel() {
                   setIsPlaying(false)
                 }
               }}
-              className={cn(
-                'size-full bg-[#141414]',
-                project.sequence.fit === 'cover' ? 'object-cover' : 'object-contain',
-              )}
+              className="size-full bg-[#141414] object-contain"
             />
           ) : (
             <>
@@ -852,26 +774,19 @@ export function ProgramPanel() {
                 />
               )}
 
-              {/* Clean Ambient Album Art Stage (no dark dimming overlay) */}
-              {project.sequence.audio_bg_style !== 'solid' && (
-                <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                  {coverSrc && !coverError ? (
-                    <img
-                      src={coverSrc}
-                      alt=""
-                      onError={() => setCoverError(true)}
-                      className={cn(
-                        'size-full scale-125 object-cover',
-                        project.sequence.audio_bg_style === 'blurred-art'
-                          ? 'opacity-45 blur-2xl saturate-125'
-                          : 'opacity-20 blur-xl',
-                      )}
-                    />
-                  ) : (
-                    <div className="size-full bg-[radial-gradient(circle_at_30%_25%,rgba(59,130,246,0.22),transparent_55%),radial-gradient(circle_at_75%_75%,rgba(16,185,129,0.16),transparent_50%)]" />
-                  )}
-                </div>
-              )}
+              {/* Soft backdrop from the cover art */}
+              <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                {coverSrc && !coverError ? (
+                  <img
+                    src={coverSrc}
+                    alt=""
+                    onError={() => setCoverError(true)}
+                    className="size-full scale-125 object-cover opacity-45 blur-2xl saturate-125"
+                  />
+                ) : (
+                  <div className="size-full bg-[radial-gradient(circle_at_30%_25%,rgba(59,130,246,0.22),transparent_55%),radial-gradient(circle_at_75%_75%,rgba(16,185,129,0.16),transparent_50%)]" />
+                )}
+              </div>
 
               {/* Centered Sharp Cover Card */}
               <div className="relative z-10 flex -translate-y-4 flex-col items-center gap-2.5 px-4 text-center">
@@ -896,96 +811,43 @@ export function ProgramPanel() {
                   <div className="truncate text-xs font-medium text-white">
                     {project.meta.title || project.name}
                   </div>
-                  <div className="truncate text-[11px] text-white/80">
-                    {project.meta.artist || 'Audio Stage'}
-                  </div>
+                  <div className="truncate text-[11px] text-white/80">{project.meta.artist}</div>
                 </div>
               </div>
             </>
           )}
 
-          {/* Live Karaoke Overlay Preview (normal typography, zero borders, zero dimming) */}
+          {/* Lyrics, with the word being sung highlighted */}
           {karaokePreview && (
             <div
               data-testid="program-lyrics-overlay"
-              className={cn(
-                'pointer-events-none absolute inset-0 z-20 flex flex-col items-center px-5 text-center',
-                overlayPosClass,
-              )}
-              style={{
-                paddingTop: `${kStyle.margin_v_pct}%`,
-                paddingBottom: `${kStyle.margin_v_pct}%`,
-                border: 'none',
-              }}
+              className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-end px-5 pb-[6%] text-center"
             >
-              <div
-                className="flex max-w-[92%] flex-col items-center gap-1"
-                style={{ border: 'none' }}
-              >
+              <div className="flex max-w-[92%] flex-col items-center gap-1">
                 {activeBg && (
-                  <KaraokeLinePreview
+                  <LyricLine
                     line={activeBg}
                     initialMs={initialClockMs}
-                    style={kStyle}
                     isBg
                     spanRefs={bgWordRefs}
-                    fallbackRef={bgFallbackRef}
+                    lineRef={bgFallbackRef}
                   />
                 )}
                 {activeLead ? (
-                  <KaraokeLinePreview
+                  <LyricLine
                     line={activeLead}
                     initialMs={initialClockMs}
-                    style={kStyle}
                     spanRefs={leadWordRefs}
-                    fallbackRef={leadFallbackRef}
+                    lineRef={leadFallbackRef}
                   />
                 ) : (
-                  <span
-                    className="text-[11px] font-normal"
-                    style={{
-                      fontWeight: 400,
-                      color: previewBaseColor,
-                      whiteSpace: 'pre-wrap',
-                    }}
-                  >
-                    {lines.length > 0 ? '• • •' : 'No synced lines yet'}
+                  <span className="text-[11px] text-white">
+                    {lines.length > 0 ? '• • •' : 'Your lyrics show here'}
                   </span>
-                )}
-                {kStyle.show_next_line && nextLead && (
-                  <div
-                    className="truncate font-normal"
-                    style={{
-                      fontFamily: lyricFontCss(kStyle.font_family),
-                      fontSize: `${Math.round(13 * kStyle.font_scale)}px`,
-                      fontWeight: 400,
-                      color: previewBaseColor,
-                      whiteSpace: 'pre-wrap',
-                      border: 'none',
-                    }}
-                  >
-                    {nextLead.text}
-                  </div>
                 )}
               </div>
             </div>
           )}
-
-          {/* Subtle Framing Badge */}
-          <div className="pointer-events-none absolute top-2 left-2 z-20 flex items-center gap-1">
-            <Badge
-              variant="secondary"
-              className="font-timecode border-0 bg-[#1C1C1C]/80 text-[9px] text-white/90 backdrop-blur-xs"
-            >
-              {project.sequence.preset.toUpperCase()}
-            </Badge>
-            <Badge
-              variant="secondary"
-              className="border-0 bg-[#1C1C1C]/80 text-[9px] text-white/90 backdrop-blur-xs"
-            >
-              {syncMode === 'word' ? 'Highlight by Word' : 'Karaoke Mode'}
-            </Badge>
-          </div>
         </div>
       </div>
 
@@ -999,7 +861,7 @@ export function ProgramPanel() {
             defaultValue={fmtTimeMs(initialClockMs)}
             spellCheck={false}
             autoComplete="off"
-            title="Drag left/right to scrub by milliseconds (1 ms/px, Shift = 10 ms/px, Ctrl/Alt = 100 ms/px). Click to type a time."
+            title="Click to type a time, or drag sideways to move through the song"
             onPointerDown={handleTimecodePointerDown}
             onBlur={commitTimecodeInput}
             onKeyDown={(e) => {
@@ -1076,7 +938,7 @@ export function ProgramPanel() {
           aria-valuemin={0}
           aria-valuemax={durationMs}
           aria-valuenow={Math.round(initialClockMs)}
-          title="Click or drag to scrub. Ticks mark each lyric line (amber/red = timing issue)"
+          title="Click or drag to move through the song. Marks show where lines start; orange and red ones have a timing problem."
           onPointerDown={handleScrubPointerDown}
           onPointerMove={handleScrubPointerMove}
           onPointerUp={handleScrubPointerUp}
@@ -1115,14 +977,7 @@ export function ProgramPanel() {
 
       {/* Transport Bar */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 bg-card px-2.5 pb-0.5">
-        {/* Left: Active mode badge */}
-        <div className="flex items-center gap-1.5">
-          <span className="font-timecode hidden text-[10px] text-muted-foreground sm:inline">
-            {project.sequence.width && project.sequence.height
-              ? `${project.sequence.width}×${project.sequence.height}`
-              : project.sequence.preset.toUpperCase()}
-          </span>
-        </div>
+        <div className="w-16" />
 
         {/* Center: Play / Step Controls */}
         <div className="flex items-center gap-0.5">
@@ -1180,156 +1035,65 @@ export function ProgramPanel() {
           </Button>
         </div>
 
-        {/* Right: Karaoke Toggle & Stem Indicator */}
-        <div className="flex items-center gap-1.5">
-          <Button
-            variant={karaokePreview ? 'secondary' : 'ghost'}
-            size="xs"
-            onClick={toggleKaraokePreview}
-            title="Toggle live karaoke subtitle preview"
-          >
-            <Subtitles className={cn('size-3', karaokePreview && 'text-playhead')} />
-            <span className="hidden xl:inline">Karaoke</span>
-          </Button>
-          <span className="hidden items-center gap-1 rounded border border-border bg-surface-recessed px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground md:inline-flex">
-            <AudioLines className="size-2.5 text-wave-vocals" />
-            {stemMode === 'mix' ? 'Mix' : stemMode === 'vocals' ? 'Vocals' : '50/50'}
-          </span>
-        </div>
+        <Button
+          variant={karaokePreview ? 'secondary' : 'ghost'}
+          size="xs"
+          className="w-16"
+          aria-pressed={karaokePreview}
+          onClick={toggleKaraokePreview}
+          title="Show or hide the lyrics here (K)"
+        >
+          <Subtitles className={cn('size-3', karaokePreview && 'text-playhead')} />
+          Lyrics
+        </Button>
       </div>
     </div>
   )
 }
 
-function KaraokeLinePreview({
+function LyricLine({
   line,
   initialMs,
-  style,
   isBg = false,
   spanRefs,
-  fallbackRef,
+  lineRef,
 }: {
   line: Line
   initialMs: number
-  style: KaraokeStyle
   isBg?: boolean
-  spanRefs: MutableRefObject<Array<WordSpanPair | undefined>>
-  fallbackRef: MutableRefObject<HTMLDivElement | null>
+  spanRefs: MutableRefObject<WordSpan[]>
+  lineRef: MutableRefObject<HTMLDivElement | null>
 }) {
   const words = line.words ?? []
-  const basePx = Math.round((isBg ? 15 : 19) * style.font_scale)
-  const baseColor = style.base_color || '#FFFFFF'
-  const activeColor = style.active_color || '#FACC15'
-  const mode = sweepToSyncMode(style.sweep)
-  const subtleShadow =
-    style.shadow_px > 0 ? '0 1px 4px rgba(0, 0, 0, 0.65)' : 'none'
-
   spanRefs.current.length = words.length
-
-  if (words.length === 0) {
-    const isActive = initialMs >= line.start_ms && initialMs < line.end_ms
-    return (
-      <div
-        ref={fallbackRef}
-        className={cn('font-normal leading-snug', isBg && 'italic')}
-        style={{
-          fontFamily: lyricFontCss(style.font_family),
-          fontSize: `${basePx}px`,
-          fontWeight: 400,
-          whiteSpace: 'pre-wrap',
-          color: isActive ? activeColor : baseColor,
-          textShadow: subtleShadow,
-          border: 'none',
-        }}
-      >
-        {line.text}
-      </div>
-    )
-  }
+  const lineActive = initialMs >= line.start_ms && initialMs < line.end_ms
 
   return (
     <div
+      ref={lineRef}
       className={cn(
-        'flex flex-wrap justify-center font-normal leading-snug',
-        isBg && 'italic',
+        'leading-snug whitespace-pre-wrap [text-shadow:0_1px_4px_rgba(0,0,0,0.65)]',
+        isBg ? 'text-base italic' : 'text-xl',
       )}
-      style={{
-        fontFamily: lyricFontCss(style.font_family),
-        fontSize: `${basePx}px`,
-        fontWeight: 400,
-        whiteSpace: 'pre-wrap',
-        border: 'none',
-      }}
+      style={{ color: words.length === 0 && lineActive ? ACTIVE_LYRIC_COLOR : LYRIC_COLOR }}
     >
-      {words.map((w, idx) => {
-        const wEnd = getWordEndMs(line, idx)
-        const state = computeWordRenderState(w, wEnd, initialMs, mode, baseColor, activeColor)
-
-        if (mode === 'word') {
-          return (
+      {words.length === 0
+        ? line.text
+        : words.map((w, idx) => (
             <span
               key={`${idx}-${w.start_ms}`}
               ref={(el) => {
-                spanRefs.current[idx] = { base: el, overlay: null }
+                spanRefs.current[idx] = el
               }}
-              className="font-normal"
               style={{
-                fontWeight: 400,
-                whiteSpace: 'pre-wrap',
-                color: state.color,
-                textShadow: subtleShadow,
-                border: 'none',
+                color: isWordActive(w, getWordEndMs(line, idx), initialMs)
+                  ? ACTIVE_LYRIC_COLOR
+                  : LYRIC_COLOR,
               }}
             >
               {w.text}
             </span>
-          )
-        }
-
-        return (
-          <span
-            key={`${idx}-${w.start_ms}`}
-            className="relative inline-block font-normal"
-            style={{
-              fontWeight: 400,
-              whiteSpace: 'pre-wrap',
-              border: 'none',
-            }}
-          >
-            <span
-              ref={(el) => {
-                const prev = spanRefs.current[idx] ?? { base: null, overlay: null }
-                spanRefs.current[idx] = { base: el, overlay: prev.overlay }
-              }}
-              style={{
-                color: baseColor,
-                fontWeight: 400,
-                whiteSpace: 'pre-wrap',
-                textShadow: subtleShadow,
-              }}
-            >
-              {w.text}
-            </span>
-            <span
-              aria-hidden="true"
-              ref={(el) => {
-                const prev = spanRefs.current[idx] ?? { base: null, overlay: null }
-                spanRefs.current[idx] = { base: prev.base, overlay: el }
-              }}
-              className="pointer-events-none absolute inset-0 select-none"
-              style={{
-                color: activeColor,
-                fontWeight: 400,
-                whiteSpace: 'pre-wrap',
-                textShadow: 'none',
-                clipPath: `inset(0 ${100 - state.fillPct}% 0 0)`,
-              }}
-            >
-              {w.text}
-            </span>
-          </span>
-        )
-      })}
+          ))}
     </div>
   )
 }

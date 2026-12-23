@@ -105,7 +105,7 @@ export function InspectorPanel() {
   if (!line || selectedLineIdx === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center bg-card px-4 text-center text-xs text-muted-foreground">
-        Select a line or word in the Timeline or Lyrics panel to inspect timing properties.
+        Click a line or word to edit it here.
       </div>
     )
   }
@@ -217,8 +217,8 @@ export function InspectorPanel() {
     const initialMs = edge === 'start' ? activeStartMs : activeEndMs
     beginTransaction(
       word
-        ? `Scrub word ${edge}`
-        : `Scrub line ${edge}`,
+        ? `Change word ${edge}`
+        : `Change line ${edge}`,
     )
 
     const onMove = (ev: PointerEvent) => {
@@ -258,14 +258,14 @@ export function InspectorPanel() {
 
   const handleRoleChange = (role: LineRole | null) => {
     mutateDoc((d) => setLineRole(d, selectedLineIdx, role), {
-      label: role === 'bg' ? 'Mark line as Ad-lib' : 'Mark line as Lead',
+      label: role === 'bg' ? 'Mark as background vocal' : 'Mark as main vocal',
     })
   }
 
   const handleNudge = (deltaMs: number) => {
     const expectedNext = Math.max(0, activeStartMs + deltaMs)
     mutateDoc((d) => nudgeSelection(d, selectedLineIdx, selectedWordIdx, deltaMs), {
-      label: `Nudge ${deltaMs > 0 ? `+${deltaMs}` : deltaMs}ms`,
+      label: 'Move slightly',
       coalesceKey: `nudge:${selectedLineIdx}:${selectedWordIdx ?? 'line'}`,
     })
     seekTo(expectedNext)
@@ -286,12 +286,12 @@ export function InspectorPanel() {
     const targetMs = usePlaybackStore.getState().heardMs()
     if (word && selectedWordIdx !== null) {
       mutateDoc((d) => tapStampWord(d, selectedLineIdx, selectedWordIdx, targetMs).doc, {
-        label: 'Stamp word start',
+        label: 'Set word start',
       })
     } else {
       const delta = targetMs - line.start_ms
       mutateDoc((d) => moveLine(d, selectedLineIdx, delta, false), {
-        label: 'Stamp line start',
+        label: 'Set line start',
       })
     }
   }
@@ -300,11 +300,11 @@ export function InspectorPanel() {
     if (!word || selectedWordIdx === null || word._parked) return
     if (hasExplicitBreathGap) {
       mutateDoc((d) => glueWordToNext(d, selectedLineIdx, selectedWordIdx), {
-        label: 'Glue word to next',
+        label: 'Remove pause after word',
       })
     } else {
       mutateDoc((d) => detachWordBreathGap(d, selectedLineIdx, selectedWordIdx, 150), {
-        label: 'Detach breath gap',
+        label: 'Add pause after word',
       })
     }
   }
@@ -314,11 +314,11 @@ export function InspectorPanel() {
     if (word._parked) {
       const targetMs = usePlaybackStore.getState().getClockMs()
       mutateDoc((d) => unparkWordAt(d, selectedLineIdx, selectedWordIdx, targetMs), {
-        label: 'Unpark word at playhead',
+        label: 'Place word',
       })
     } else {
       mutateDoc((d) => parkWord(d, selectedLineIdx, selectedWordIdx), {
-        label: 'Park word',
+        label: 'Unplace word',
       })
     }
   }
@@ -332,19 +332,19 @@ export function InspectorPanel() {
             <Badge variant={word ? (isParked ? 'parked' : 'success') : 'default'}>
               {word ? `Word ${(selectedWordIdx ?? 0) + 1}` : `Line ${selectedLineIdx + 1}`}
             </Badge>
-            {line.role === 'bg' && <Badge variant="bg">Ad-Lib / BG</Badge>}
-            {isParked && <Badge variant="parked">Parked</Badge>}
+            {line.role === 'bg' && <Badge variant="bg">Background vocal</Badge>}
+            {isParked && <Badge variant="parked">Unplaced</Badge>}
           </div>
           <span className="font-timecode text-[10px] text-muted-foreground">
-            {isParked ? 'unplaced' : fmtTimeMs(activeStartMs)}
+            {isParked ? 'no time yet' : fmtTimeMs(activeStartMs)}
           </span>
         </div>
 
-        {/* Text Input (LCS smart re-timing on lines) */}
+        {/* Text Input (editing a line keeps its word times) */}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between">
             <label className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              {word ? 'Word Token' : 'Line Text (LCS Smart Edit)'}
+              {word ? 'Word' : 'Line'}
             </label>
           </div>
           <Input
@@ -358,7 +358,7 @@ export function InspectorPanel() {
           <div className="flex flex-col gap-1">
             <label
               onPointerDown={(e) => startScrubEdge('start', e)}
-              title="Drag horizontally to scrub start (hold Ctrl for fine)"
+              title="Drag sideways to change (Ctrl for small steps)"
               className={cn(
                 'text-[10px] text-muted-foreground select-none',
                 !isParked && 'cursor-ew-resize hover:text-playhead',
@@ -386,13 +386,13 @@ export function InspectorPanel() {
           <div className="flex flex-col gap-1">
             <label
               onPointerDown={(e) => startScrubEdge('end', e)}
-              title="Drag horizontally to scrub end (hold Ctrl for fine)"
+              title="Drag sideways to change (Ctrl for small steps)"
               className={cn(
                 'text-[10px] text-muted-foreground select-none',
                 !isParked && 'cursor-ew-resize hover:text-playhead',
               )}
             >
-              End (ms){word && !hasExplicitBreathGap ? '*' : ''}
+              End (ms)
             </label>
             <Input
               type="number"
@@ -412,7 +412,7 @@ export function InspectorPanel() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] text-muted-foreground">Duration</label>
+            <label className="text-[10px] text-muted-foreground">Length</label>
             <div className="font-timecode flex h-7 items-center rounded-md border border-border bg-surface-recessed px-2 text-[11px] text-foreground/85">
               {isParked ? '—' : `${durationMs} ms`}
             </div>
@@ -428,16 +428,16 @@ export function InspectorPanel() {
             onClick={handleAudition}
           >
             <Play />
-            Audition
+            {word ? 'Play word' : 'Play line'}
           </Button>
           <Button
             size="sm"
             variant="outline"
             onClick={handleStampStart}
-            title="Stamp selection start to current playhead (compensated for audio delay)"
+            title="Start it at the current position in the song"
           >
             <Crosshair />
-            Stamp Start
+            Set start here
           </Button>
         </div>
 
@@ -446,7 +446,7 @@ export function InspectorPanel() {
         {/* Nudge Controls */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-            <span>Precision Nudge (ms)</span>
+            <span>Move slightly (ms)</span>
           </div>
           <div className="grid grid-cols-6 gap-1">
             {NUDGE_STEPS.map((step) => (
@@ -468,7 +468,7 @@ export function InspectorPanel() {
         {/* Vocal Role (Lead vs Background Ad-Lib) */}
         <div className="flex flex-col gap-1.5">
           <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-            Line Role (Sub-Lane)
+            Sung by
           </span>
           <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-surface-recessed p-0.5">
             <button
@@ -481,7 +481,7 @@ export function InspectorPanel() {
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              Lead Vocal
+              Main vocal
             </button>
             <button
               type="button"
@@ -493,7 +493,7 @@ export function InspectorPanel() {
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              Background / Ad-lib
+              Background vocal
             </button>
           </div>
         </div>
@@ -502,7 +502,7 @@ export function InspectorPanel() {
         {word && selectedWordIdx !== null && (
           <div className="flex flex-col gap-2">
             <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Intra-Line Breath Gap &amp; Parking
+              Pause after word
             </span>
             <Button
               size="sm"
@@ -517,10 +517,10 @@ export function InspectorPanel() {
                 ) : (
                   <Unlink2 className="text-playhead" />
                 )}
-                {hasExplicitBreathGap ? 'Glue to Next Word' : 'Detach Breath Gap'}
+                {hasExplicitBreathGap ? 'Remove pause' : 'Add pause'}
               </span>
               <span className="font-timecode text-[10px] text-muted-foreground">
-                {hasExplicitBreathGap ? `${currentBreathGapMs} ms gap` : 'Chained'}
+                {hasExplicitBreathGap ? `${currentBreathGapMs} ms` : 'None'}
               </span>
             </Button>
 
@@ -533,12 +533,12 @@ export function InspectorPanel() {
                     onClick={() =>
                       mutateDoc(
                         (d) => detachWordBreathGap(d, selectedLineIdx, selectedWordIdx, gap),
-                        { label: `Set ${gap}ms breath gap` },
+                        { label: 'Change pause after word' },
                       )
                     }
                     className="font-timecode h-6 rounded border border-border bg-surface-recessed text-[10px] text-muted-foreground transition-colors hover:border-playhead/50 hover:text-foreground"
                   >
-                    -{gap}ms gap
+                    {gap} ms
                   </button>
                 ))}
               </div>
@@ -556,10 +556,10 @@ export function InspectorPanel() {
                 ) : (
                   <PinOff className="text-track-parked" />
                 )}
-                {isParked ? 'Place Word at Playhead' : 'Park Word'}
+                {isParked ? 'Place word here' : 'Unplace word'}
               </span>
               <span className="font-timecode text-[10px] text-muted-foreground">
-                {isParked ? 'Parked' : 'Placed'}
+                {isParked ? 'No time yet' : ''}
               </span>
             </Button>
           </div>
@@ -572,7 +572,7 @@ export function InspectorPanel() {
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-status-warn uppercase">
                 <AlertTriangle className="size-3" />
-                <span>Timing Issues ({selectionIssues.length})</span>
+                <span>Timing problems ({selectionIssues.length})</span>
               </div>
               <div className="flex flex-col gap-1.5">
                 {selectionIssues.map((issue) => (

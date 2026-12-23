@@ -29,21 +29,20 @@ function isEditableElement(target: EventTarget | null): boolean {
   return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))
 }
 
-function isModalDialogOpen(): boolean {
+export function isModalDialogOpen(): boolean {
   const ui = useUiStore.getState()
-  if (
+  return (
     ui.newProjectOpen ||
     ui.audioDelayOpen ||
     ui.saveHistoryOpen ||
-    ui.commandPaletteOpen ||
     ui.shortcutsOpen ||
     ui.relinkMediaOpen ||
-    ui.lyricsImportOpen ||
-    ui.lrclibSearchOpen
-  ) {
-    return true
-  }
-  return typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]'))
+    ui.addLyricsOpen ||
+    ui.resyncOpen ||
+    ui.engineSetupOpen ||
+    ui.pendingExport !== null ||
+    (typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]')))
+  )
 }
 
 export function installStudioShortcuts(): () => void {
@@ -84,24 +83,6 @@ export function installStudioShortcuts(): () => void {
         editor.cancelTransaction()
         return
       }
-    }
-
-    // Ctrl+K toggles Command Palette (unless another modal is blocking)
-    if (mod && !e.altKey && !e.shiftKey && keyLower === 'k') {
-      const otherModalOpen =
-        ui.newProjectOpen ||
-        ui.audioDelayOpen ||
-        ui.saveHistoryOpen ||
-        ui.shortcutsOpen ||
-        ui.relinkMediaOpen ||
-        ui.lyricsImportOpen ||
-        ui.lrclibSearchOpen
-      if (!otherModalOpen) {
-        e.preventDefault()
-        e.stopPropagation()
-        ui.setCommandPaletteOpen(!ui.commandPaletteOpen)
-      }
-      return
     }
 
     const editable = isEditableElement(e.target)
@@ -150,7 +131,7 @@ export function installStudioShortcuts(): () => void {
       return
     }
 
-    // Tool switching (V / A / B / C / H)
+    // Tool switching (V / A / C)
     if (!mod && !e.altKey && !e.shiftKey) {
       if (keyLower === 'v') {
         e.preventDefault()
@@ -159,22 +140,12 @@ export function installStudioShortcuts(): () => void {
       }
       if (keyLower === 'a') {
         e.preventDefault()
-        ui.setTool('forward')
-        return
-      }
-      if (keyLower === 'b') {
-        e.preventDefault()
-        ui.setTool('ripple')
+        ui.setTool('shift')
         return
       }
       if (keyLower === 'c') {
         e.preventDefault()
-        ui.setTool('razor')
-        return
-      }
-      if (keyLower === 'h') {
-        e.preventDefault()
-        ui.setTool('hand')
+        ui.setTool('split')
         return
       }
       if (keyLower === 's') {
@@ -235,7 +206,7 @@ export function installStudioShortcuts(): () => void {
       return
     }
 
-    // Audition selected word or line (P)
+    // Play the selected word or line (P)
     if (!mod && !e.altKey && !e.shiftKey && keyLower === 'p') {
       const { doc, selectedLineIdx, selectedWordIdx } = useEditorStore.getState()
       if (doc && selectedLineIdx != null) {
@@ -272,7 +243,7 @@ export function installStudioShortcuts(): () => void {
         editor.mutateDoc(
           (d) => nudgeSelection(d, lineIdx, wordIdx, dir * nudgeStep),
           {
-            label: 'Nudge timing',
+            label: 'Move slightly',
             coalesceKey: `nudge:${lineIdx}:${wordIdx ?? 'line'}`,
           },
         )
@@ -292,7 +263,7 @@ export function installStudioShortcuts(): () => void {
         e.preventDefault()
         const endMs = usePlaybackStore.getState().heardMs()
         editor.mutateDoc((d) => stampLineEnd(d, lineIdx, endMs), {
-          label: 'Stamp line end',
+          label: 'Set line end',
         })
         return
       }
@@ -324,7 +295,7 @@ export function installStudioShortcuts(): () => void {
       return
     }
 
-    // Delete / Backspace parks selected word (never deletes word text)
+    // Delete / Backspace makes the selected word unplaced (never deletes word text)
     if (!mod && !e.altKey && !e.shiftKey && (e.key === 'Delete' || e.key === 'Backspace')) {
       const editor = useEditorStore.getState()
       if (
@@ -337,7 +308,7 @@ export function installStudioShortcuts(): () => void {
         const li = editor.selectedLineIdx
         const wi = editor.selectedWordIdx
         editor.mutateDoc((d) => parkWord(d, li, wi), {
-          label: 'Park word',
+          label: 'Unplace word',
         })
       }
     }
@@ -368,7 +339,7 @@ export function installStudioShortcuts(): () => void {
           return res.doc
         },
         {
-          label: 'Hold-stamp word',
+          label: 'Set word start and end',
         },
       )
     } else {
@@ -380,7 +351,7 @@ export function installStudioShortcuts(): () => void {
           return res.doc
         },
         {
-          label: 'Tap-stamp word',
+          label: 'Set word start',
         },
       )
     }

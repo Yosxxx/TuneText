@@ -86,7 +86,7 @@ export function LyricsPanel() {
   const seekTo = usePlaybackStore((s) => s.seekTo)
 
   const openContextMenu = useUiStore((s) => s.openContextMenu)
-  const setLyricsImportOpen = useUiStore((s) => s.setLyricsImportOpen)
+  const setAddLyricsOpen = useUiStore((s) => s.setAddLyricsOpen)
   const openResyncDialog = useUiStore((s) => s.openResyncDialog)
 
   const lines = doc?.lines ?? []
@@ -213,17 +213,17 @@ export function LyricsPanel() {
         <div className="flex items-center gap-1">
           <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!doc}>
             <Plus />
-            Line
+            New line
           </Button>
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => setLyricsImportOpen(true)}
+            onClick={() => setAddLyricsOpen(true)}
             disabled={!activeProject}
-            title="Import .yaml / .lrc / .txt lyrics"
+            title="Paste lyrics, open a file, or search online"
           >
             <FileUp />
-            Import
+            Add lyrics
           </Button>
           {selectedLineIdx !== null && (
             <Button
@@ -237,10 +237,10 @@ export function LyricsPanel() {
                 }
               }}
               disabled={!activeProject}
-              title="Re-sync selected line(s) against isolated vocals"
+              title="Time the selected line(s) again with AI"
             >
               <RefreshCw />
-              Re-sync
+              Sync again
             </Button>
           )}
         </div>
@@ -252,7 +252,7 @@ export function LyricsPanel() {
                 size="icon-xs"
                 variant="ghost"
                 onClick={() => jumpToIssue(-1)}
-                title="Previous issue (Shift+N)"
+                title="Previous timing problem (Shift+N)"
               >
                 <ChevronLeft className="size-3" />
               </Button>
@@ -260,7 +260,7 @@ export function LyricsPanel() {
                 size="icon-xs"
                 variant="ghost"
                 onClick={() => jumpToIssue(1)}
-                title="Next issue (N)"
+                title="Next timing problem (N)"
               >
                 <ChevronRight className="size-3" />
               </Button>
@@ -274,8 +274,8 @@ export function LyricsPanel() {
             className="cursor-pointer"
             title={
               issues.length > 0
-                ? 'Click to jump to next timing issue (N / Shift+N)'
-                : 'No heuristic timing issues'
+                ? 'Go to the next timing problem (N)'
+                : 'No timing problems'
             }
           >
             <Badge
@@ -283,7 +283,7 @@ export function LyricsPanel() {
               className="font-timecode"
             >
               {issues.length > 0 && <AlertTriangle />}
-              {issues.length} {issues.length === 1 ? 'issue' : 'issues'}
+              {issues.length > 0 ? issues.length : 'No problems'}
             </Badge>
           </button>
         </div>
@@ -302,13 +302,13 @@ export function LyricsPanel() {
               onClick={() => openResyncDialog([rangeBounds.lo, rangeBounds.hi])}
             >
               <RefreshCw />
-              Re-sync {rangeBounds.count} Lines
+              Sync these lines again
             </Button>
             <Button
               size="icon-xs"
               variant="ghost"
               onClick={clearLineRange}
-              title="Clear range selection"
+              title="Clear selection"
             >
               <X />
             </Button>
@@ -320,10 +320,10 @@ export function LyricsPanel() {
       <ScrollArea className="flex-1">
         {lines.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-xs text-muted-foreground">
-            <span>No lyric lines in this project yet.</span>
-            <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!doc}>
-              <Plus />
-              Add First Line
+            <span>No lyrics yet.</span>
+            <Button size="sm" onClick={() => setAddLyricsOpen(true)} disabled={!activeProject}>
+              <FileUp />
+              Add lyrics
             </Button>
           </div>
         ) : (
@@ -363,7 +363,7 @@ export function LyricsPanel() {
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault()
-                    selectLine(li, null)
+                    if (!inRange) selectLine(li, null)
                     openContextMenu({
                       kind: 'line',
                       x: e.clientX,
@@ -400,7 +400,7 @@ export function LyricsPanel() {
                         {String(li + 1).padStart(2, '0')}
                       </span>
                       {line.role === 'bg' && (
-                        <Badge variant="bg" className="px-1 py-0 text-[8.5px]">
+                        <Badge variant="bg" title="Background vocal" className="px-1 py-0 text-[8.5px]">
                           BG
                         </Badge>
                       )}
@@ -504,7 +504,7 @@ export function LyricsPanel() {
                         e.stopPropagation()
                         startEditingLine(li, line.text)
                       }}
-                      title="Edit line text (preserves word timestamps via LCS)"
+                      title="Edit text (keeps the word times)"
                       className="mt-0.5 hidden shrink-0 rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground group-hover:inline-flex"
                     >
                       <Pencil className="size-3" />
@@ -519,7 +519,7 @@ export function LyricsPanel() {
 
       {/* Bottom Tip */}
       <div className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[10px] text-muted-foreground">
-        <span>Double-click to LCS edit · Shift+Click to range Re-sync</span>
+        <span>Double-click to edit · Shift+click to select several</span>
         <span className="font-timecode">{lines.length} lines</span>
       </div>
     </div>

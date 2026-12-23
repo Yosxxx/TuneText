@@ -68,7 +68,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         </div>
         <div className="max-w-lg space-y-1.5">
           <h1 className="text-base font-semibold tracking-tight text-foreground">
-            Something went wrong in TuneText Studio
+            Something went wrong in TuneText
           </h1>
           <p className="text-xs leading-relaxed text-muted-foreground">
             {this.state.error.message || 'An unexpected rendering error occurred.'}
@@ -81,7 +81,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </Button>
           <Button type="button" size="sm" onClick={this.handleReload}>
             <RotateCcw className="mr-1.5 size-3.5" />
-            Reload Studio
+            Reload TuneText
           </Button>
         </div>
       </div>

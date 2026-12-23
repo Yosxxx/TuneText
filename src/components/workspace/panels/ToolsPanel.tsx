@@ -1,8 +1,6 @@
 import {
   ArrowRightToLine,
-  Hand,
   MousePointer2,
-  MoveHorizontal,
   Scissors,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -12,10 +10,8 @@ import { STUDIO_TOOLS, useUiStore, type TimelineTool } from '@/store/uiStore'
 
 const TOOL_ICONS: Record<TimelineTool, ReactNode> = {
   select: <MousePointer2 className="size-3.5 shrink-0" />,
-  forward: <ArrowRightToLine className="size-3.5 shrink-0" />,
-  ripple: <MoveHorizontal className="size-3.5 shrink-0" />,
-  razor: <Scissors className="size-3.5 shrink-0" />,
-  hand: <Hand className="size-3.5 shrink-0" />,
+  shift: <ArrowRightToLine className="size-3.5 shrink-0" />,
+  split: <Scissors className="size-3.5 shrink-0" />,
 }
 
 export type ToolsOrientation = 'vertical' | 'horizontal'
@@ -71,7 +67,7 @@ export function ToolsPanel() {
     >
       <div
         role="toolbar"
-        aria-label="Studio Tools"
+        aria-label="Tools"
         aria-orientation={orientation}
         className={cn(
           'flex gap-1',

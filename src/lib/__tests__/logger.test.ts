@@ -70,13 +70,13 @@ describe('application logger', () => {
       snapshots.push(logs)
     })
 
-    const a1 = logAction('ui.action', 'setTool', { tool: 'razor' })
+    const a1 = logAction('ui.action', 'setTool', { tool: 'split' })
     const e1 = logError('ipc', 'run_auto_sync:error', new Error('Worker offline'), { elapsedMs: 12 })
 
     assert.equal(a1.level, 'info')
     assert.equal(a1.category, 'ui.action')
     assert.equal(a1.action, 'setTool')
-    assert.deepEqual(a1.detail, { tool: 'razor' })
+    assert.deepEqual(a1.detail, { tool: 'split' })
 
     assert.equal(e1.level, 'error')
     assert.equal(e1.category, 'ipc')

@@ -1,6 +1,5 @@
 use crate::core::ffmpeg::new_silent_command;
 use crate::core::jobs::JobManager;
-use crate::core::projects::AppSettings;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -60,57 +59,27 @@ pub fn managed_engine_python_path() -> PathBuf {
     }
 }
 
-/// Auto-detect existing compatible Python virtual environments on disk (read-only).
-pub fn detect_existing_venvs() -> Vec<String> {
-    let mut out = Vec::new();
-    let mut candidates = Vec::new();
-
-    candidates.push(managed_engine_python_path());
-
-    if let Some(desktop) = dirs::desktop_dir() {
-        candidates.push(desktop.join("LRCLIB SYNC").join(".venv").join("Scripts").join("python.exe"));
-    }
-    candidates.push(PathBuf::from(r"C:\Users\Yos\Desktop\LRCLIB SYNC\.venv\Scripts\python.exe"));
-
-    for c in candidates {
-        if c.is_file() {
-            let s = c.to_string_lossy().to_string();
-            if !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&s)) {
-                out.push(s);
-            }
-        }
-    }
-    out
+/// Written only after a finished, verified install, so a cancelled download never counts as ready.
+fn ready_marker() -> PathBuf {
+    managed_engine_dir().join(".tunetext-ready")
 }
 
-pub fn resolve_active_python(settings: &AppSettings) -> Result<PathBuf, String> {
-    if settings.python_env_mode == "managed" {
-        let p = managed_engine_python_path();
-        if p.is_file() {
-            return Ok(p);
-        }
-        return Err(format!(
-            "Managed TuneText AI engine not installed yet ({}). Open AI Engine Setup to install it or link an existing .venv.",
-            p.display()
-        ));
+/// Python used for every AI task. TuneText only ever uses, and installs into, its own folder.
+pub fn engine_python() -> Result<PathBuf, String> {
+    let py = managed_engine_python_path();
+    if py.is_file() && ready_marker().is_file() {
+        Ok(py)
+    } else {
+        Err("AI isn't set up yet. Click \"Set up AI\" first.".to_string())
     }
+}
 
-    let linked = settings.linked_python_path.trim();
-    if !linked.is_empty() {
-        let p = PathBuf::from(linked);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-
-    if let Some(first) = detect_existing_venvs().into_iter().next() {
-        return Ok(PathBuf::from(first));
-    }
-
-    Err(
-        "No Python AI environment configured. Open AI Engine Setup to link an existing .venv or run the 1-click managed install."
-            .to_string(),
-    )
+fn has_nvidia_gpu() -> bool {
+    new_silent_command(Path::new("nvidia-smi"))
+        .arg("-L")
+        .output()
+        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("GPU "))
+        .unwrap_or(false)
 }
 
 pub fn resolve_worker_dir(app: Option<&AppHandle>) -> Result<PathBuf, String> {
@@ -372,55 +341,17 @@ fn run_streaming_command(
     Ok(())
 }
 
-/// Install specific pip packages (e.g. `faster-whisper`) into a user-chosen Python environment.
-pub fn install_packages(
-    python_path: &Path,
-    packages: &[String],
-    job_id: &str,
-    jobs: &JobManager,
-    cancel: &Arc<AtomicBool>,
-    app: Option<&AppHandle>,
-) -> Result<PythonEnvReport, String> {
-    if !python_path.is_file() {
-        return Err(format!("Python executable not found: {}", python_path.display()));
-    }
-    if packages.is_empty() {
-        return Err("No packages specified".to_string());
-    }
-
-    let mut args = vec![
-        "-m".to_string(),
-        "pip".to_string(),
-        "install".to_string(),
-        "--upgrade".to_string(),
-    ];
-    args.extend(packages.iter().cloned());
-
-    run_streaming_command(
-        python_path,
-        &args,
-        job_id,
-        &format!("Installing {}", packages.join(", ")),
-        0.15,
-        jobs,
-        cancel,
-        app,
-    )?;
-
-    jobs.update_progress(job_id, Some("Verifying environment…"), Some(0.9), None, app);
-    Ok(inspect_python_env(python_path))
-}
-
 /// Create and populate the standalone managed engine in `%LOCALAPPDATA%\TuneText\engine`.
 pub fn install_managed_engine(
-    use_cuda: bool,
     worker_dir: &Path,
     job_id: &str,
     jobs: &JobManager,
     cancel: &Arc<AtomicBool>,
     app: Option<&AppHandle>,
 ) -> Result<PythonEnvReport, String> {
+    let use_cuda = has_nvidia_gpu();
     let engine_dir = managed_engine_dir();
+    let _ = std::fs::remove_file(ready_marker());
     if let Some(parent) = engine_dir.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create engine directory: {e}"))?;
@@ -449,7 +380,7 @@ pub fn install_managed_engine(
                     engine_dir.to_string_lossy().to_string(),
                 ],
                 job_id,
-                "Creating managed Python 3.12 environment (uv)…",
+                "Preparing AI folder…",
                 0.10,
                 jobs,
                 cancel,
@@ -457,7 +388,7 @@ pub fn install_managed_engine(
             )?;
         } else {
             let sys_py = find_program_in_path(&["python", "python3", "py"])
-                .ok_or_else(|| "Neither `uv` nor `python` was found on PATH. Install Python 3.12 or link an existing .venv.".to_string())?;
+                .ok_or_else(|| "Neither `uv` nor `python` was found on PATH. Install Python 3.12, then try again.".to_string())?;
             run_streaming_command(
                 &sys_py,
                 &[
@@ -466,7 +397,7 @@ pub fn install_managed_engine(
                     engine_dir.to_string_lossy().to_string(),
                 ],
                 job_id,
-                "Creating managed Python environment…",
+                "Preparing AI folder…",
                 0.10,
                 jobs,
                 cancel,
@@ -487,11 +418,7 @@ pub fn install_managed_engine(
                 req_file.to_string_lossy().to_string(),
             ],
             job_id,
-            if use_cuda {
-                "Installing CUDA AI engine packages (uv)…"
-            } else {
-                "Installing CPU AI engine packages (uv)…"
-            },
+            "Downloading AI (this can take a while)…",
             0.30,
             jobs,
             cancel,
@@ -508,11 +435,7 @@ pub fn install_managed_engine(
                 req_file.to_string_lossy().to_string(),
             ],
             job_id,
-            if use_cuda {
-                "Installing CUDA AI engine packages (pip)…"
-            } else {
-                "Installing CPU AI engine packages (pip)…"
-            },
+            "Downloading AI (this can take a while)…",
             0.30,
             jobs,
             cancel,
@@ -520,6 +443,16 @@ pub fn install_managed_engine(
         )?;
     }
 
-    jobs.update_progress(job_id, Some("Verifying managed engine…"), Some(0.92), None, app);
-    Ok(inspect_python_env(&managed_py))
+    jobs.update_progress(job_id, Some("Checking the install…"), Some(0.92), None, app);
+    let report = inspect_python_env(&managed_py);
+    if report.torch_version.is_none()
+        || !report.has_demucs
+        || !report.has_stable_ts
+        || !report.has_faster_whisper
+        || !report.has_yt_dlp
+    {
+        return Err("Some AI parts are missing after the install. Try Set up AI again.".to_string());
+    }
+    std::fs::write(ready_marker(), b"ok").map_err(|e| format!("Could not finish setup: {e}"))?;
+    Ok(report)
 }

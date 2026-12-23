@@ -174,8 +174,8 @@ export class TimelineDragController {
       xToMs(params.localX),
     )
 
-    // Hand Pan (H tool or middle click)
-    if (params.tool === 'hand' || params.button === 1) {
+    // Middle-button drag pans
+    if (params.button === 1) {
       this.active = {
         kind: 'pan',
         label: 'Pan',
@@ -205,8 +205,8 @@ export class TimelineDragController {
 
     const hit = this.hitTest(params)
 
-    // Razor tool (C): split line immediately on click
-    if (params.tool === 'razor') {
+    // Split tool (C): split line immediately on click
+    if (params.tool === 'split') {
       if (doc && hit.lineIdx != null) {
         const candidates = collectSnapCandidates(doc, playback.getClockMs())
         const snapped = findSnapMs(
@@ -217,24 +217,24 @@ export class TimelineDragController {
         )
         editor.selectLine(hit.lineIdx, null)
         editor.mutateDoc((d) => splitLineAt(d, hit.lineIdx!, snapped.ms), {
-          label: 'Razor split line',
+          label: 'Split line',
         })
         return { handled: true, needsRender: true }
       }
-      // Empty/ruler click with Razor scrubs playhead
+      // Empty/ruler click with Split scrubs playhead
       playback.seekTo(clickMs)
       soundEngine.scrubGrain(clickMs, 70)
       this.active = this.createScrubDrag(params, clickMs, doc)
       return { handled: true, needsRender: true }
     }
 
-    // Track Forward tool (A)
-    if (params.tool === 'forward' && doc && hit.lineIdx != null) {
+    // Shift tool (A): move this line and everything after it
+    if (params.tool === 'shift' && doc && hit.lineIdx != null) {
       editor.selectLine(hit.lineIdx, hit.wordIdx ?? null)
-      editor.beginTransaction('Move track forward')
+      editor.beginTransaction('Shift lyrics')
       this.active = {
         kind: 'track_forward',
-        label: 'Move track forward',
+        label: 'Shift lyrics',
         startClientX: params.clientX,
         startClientY: params.clientY,
         startMs: clickMs,
@@ -251,20 +251,20 @@ export class TimelineDragController {
       return { handled: true, needsRender: true }
     }
 
-    // Line / Word / Parked interactions for Select (V) and Ripple (B)
+    // Line and word dragging. Holding Shift also moves everything after.
     if (doc && hit.lineIdx != null) {
       const line = doc.lines[hit.lineIdx]
-      const ripple = params.tool === 'ripple' || params.shiftKey
+      const ripple = params.shiftKey
 
       if (hit.type === 'line_left' || hit.type === 'line_right' || hit.type === 'line_body') {
         editor.selectLine(hit.lineIdx, null)
         const label =
           hit.type === 'line_body'
             ? ripple
-              ? 'Ripple move line'
+              ? 'Move line and what follows'
               : 'Move line'
             : ripple
-              ? 'Ripple trim line'
+              ? 'Trim line and move what follows'
               : 'Trim line'
         editor.beginTransaction(label)
         this.active = {
@@ -302,13 +302,13 @@ export class TimelineDragController {
             (hit.type === 'word_right' && params.ctrlKey && params.altKey)
           const label =
             hit.type === 'parked_chip'
-              ? 'Place parked word'
+              ? 'Place word'
               : hit.type === 'word_body'
                 ? 'Move word'
                 : hit.type === 'word_left'
                   ? 'Trim word start'
                   : breathGap
-                    ? 'Trim breath gap'
+                    ? 'Change pause after word'
                     : 'Trim word end'
 
           editor.beginTransaction(label)

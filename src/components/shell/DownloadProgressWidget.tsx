@@ -149,7 +149,7 @@ export function DownloadProgressWidget({
   return (
     <div
       role="region"
-      aria-label="Media Download Progress"
+      aria-label="Song download"
       className="fixed right-4 bottom-8 z-40 flex w-72 flex-col gap-2.5 rounded-lg border border-border bg-card/95 p-3 text-xs text-card-foreground shadow-2xl backdrop-blur-xs"
     >
       <div className="flex items-start justify-between gap-2">
@@ -164,13 +164,13 @@ export function DownloadProgressWidget({
           <div className="min-w-0">
             <div className="truncate text-[11px] font-semibold text-foreground">
               {isDone
-                ? 'Media Download Complete'
+                ? 'Song downloaded'
                 : isError
-                  ? 'Media Download Failed'
-                  : 'Downloading Media'}
+                  ? 'Download failed'
+                  : 'Downloading song'}
             </div>
             <div className="truncate text-[10px] text-muted-foreground" title={job.step}>
-              {job.step || (isDone ? 'Attached to project' : 'Preparing download…')}
+              {job.step || (isDone ? 'Added to your project' : 'Preparing download…')}
             </div>
           </div>
         </div>

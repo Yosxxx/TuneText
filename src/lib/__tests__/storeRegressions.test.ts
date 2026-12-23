@@ -1,11 +1,11 @@
-import { after, before, beforeEach, describe, it } from 'node:test'
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { DEFAULT_KARAOKE_STYLE, type LyricsDoc } from '../../types/lyrics.ts'
+import type { LyricsDoc } from '../../types/lyrics.ts'
 import type { Project, ProjectBundle } from '../../types/project.ts'
 import type { EngineStatus, JobInfo } from '../../types/jobs.ts'
 
@@ -40,6 +40,8 @@ interface StoreBundleHarness {
       hasVocals: boolean
       mediaServerPort: number
       relinkMedia: (newPath: string) => Promise<void>
+      saveActiveProject: (reason?: string) => Promise<void>
+      importLyricsText: (kind: string, text: string) => Promise<boolean>
     }
     setState: (partial: Record<string, unknown>) => void
   }
@@ -47,6 +49,19 @@ interface StoreBundleHarness {
     getState: () => { relinkMediaOpen: boolean }
     setState: (partial: Record<string, unknown>) => void
   }
+  useEditorStore: {
+    getState: () => {
+      doc: LyricsDoc | null
+      dirty: boolean
+      locked: boolean
+      loadDoc: (doc: LyricsDoc | null, reset?: boolean) => void
+      setLocked: (locked: boolean) => void
+      mutateDoc: (fn: (doc: LyricsDoc) => LyricsDoc, opts?: { label?: string }) => void
+      undo: () => void
+    }
+  }
+  startSync: (range?: readonly [number, number]) => Promise<boolean>
+  installJobWatcher: () => () => void
   soundEngine: {
     loadStems: (mixUrl: string | null, vocalsUrl: string | null) => Promise<void>
   }
@@ -97,14 +112,6 @@ function makeProject(id: string, mediaPath: string): Project {
       album: 'Test Album',
       language: 'en',
     },
-    sequence: {
-      preset: '16:9',
-      width: 1920,
-      height: 1080,
-      fit: 'contain',
-      audio_bg_style: 'blurred-art',
-    },
-    karaoke_style: { ...DEFAULT_KARAOKE_STYLE },
   }
 }
 
@@ -123,6 +130,8 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       import { useJobsStore } from '@/store/jobsStore'
       import { useProjectStore } from '@/store/projectStore'
       import { useUiStore } from '@/store/uiStore'
+      import { useEditorStore } from '@/store/editorStore'
+      import { installJobWatcher, startSync } from '@/lib/syncController'
       import { soundEngine } from '@/engine/audio/soundEngine'
       import { clearAppLogs, getAppLogs } from '@/lib/logger'
 
@@ -130,6 +139,9 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         useJobsStore,
         useProjectStore,
         useUiStore,
+        useEditorStore,
+        installJobWatcher,
+        startSync,
         soundEngine,
         clearAppLogs,
         getAppLogs,
@@ -325,5 +337,149 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         g.fetch = prevFetch
       }
     }
+  })
+
+  describe('sync, lock and undo', () => {
+    const g = globalThis as Record<string, unknown>
+    const project = makeProject('proj-sync', 'C:\\Music\\song.flac')
+    let calls: Array<{ cmd: string; args: Record<string, unknown> }> = []
+    let onDisk: LyricsDoc
+    let responses: Record<string, (args: Record<string, unknown>) => unknown> = {}
+    let stopWatcher = () => {}
+    let origLoadStems: StoreBundleHarness['soundEngine']['loadStems']
+    let loads = 0
+
+    const makeDoc = (text: string, startMs = 0): LyricsDoc => ({
+      version: '1.0',
+      metadata: { title: '', artist: '', album: '', duration_ms: 180_000, instrumental: false, language: 'en' },
+      lines: [{ text, start_ms: startMs, end_ms: startMs + 1000, words: [{ text, start_ms: startMs }] }],
+    })
+    const job = (kind: string, status: string): JobInfo =>
+      ({ id: `job-${kind}`, kind, status, project_id: project.id, progress: 0.5, step: '', elapsed_sec: 0, log: [], error: null }) as JobInfo
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+    const editor = () => stores.useEditorStore.getState()
+    const ran = (cmd: string) => calls.filter((c) => c.cmd === cmd)
+
+    beforeEach(() => {
+      calls = []
+      loads = 0
+      onDisk = makeDoc('from disk', 500)
+      responses = {
+        get_project: () => ({ project, doc: onDisk, has_vocals: false, media_server_port: 41234 }),
+        save_project: () => project,
+        run_auto_sync: () => job('sync', 'running'),
+        run_resync_range: () => job('resync', 'running'),
+        list_projects: () => [],
+      }
+      g.window = {
+        __TAURI_INTERNALS__: {
+          invoke: async (cmd: string, args: Record<string, unknown>) => {
+            calls.push({ cmd, args })
+            return responses[cmd]?.(args) ?? null
+          },
+        },
+      }
+      origLoadStems = stores.soundEngine.loadStems
+      stores.soundEngine.loadStems = async () => {
+        loads++
+      }
+      const doc = makeDoc('mine')
+      stores.useProjectStore.setState({
+        activeProject: project,
+        activeBundle: { project, doc, has_vocals: false, media_server_port: 41234 },
+        hasVocals: false,
+        mediaServerPort: 41234,
+      })
+      editor().loadDoc(doc, true)
+      editor().setLocked(false)
+      stores.useUiStore.setState({ syncQuality: 'balanced', engineSetupOpen: false })
+      stopWatcher = stores.installJobWatcher()
+    })
+
+    afterEach(() => {
+      stopWatcher()
+      stores.soundEngine.loadStems = origLoadStems
+      delete g.window
+    })
+
+    it('locks lyrics during a sync, then shows the result one Undo away from the old timing', async () => {
+      editor().mutateDoc((d) => ({ ...d, lines: [{ ...d.lines[0], text: 'edited' }] }), { label: 'Edit' })
+      assert.equal(await stores.startSync(), true)
+
+      // The edit is on disk before the sync starts, so the sync reads what is on screen.
+      const order = calls.map((c) => c.cmd)
+      assert.ok(order.indexOf('save_project') < order.indexOf('run_auto_sync'))
+      assert.equal(JSON.stringify(ran('run_auto_sync')[0].args).includes('large-v3-turbo'), true)
+      assert.equal(editor().locked, true)
+
+      editor().mutateDoc((d) => ({ ...d, lines: [] }))
+      editor().undo()
+      assert.equal(editor().doc?.lines[0].text, 'edited')
+
+      stores.useJobsStore.getState().upsertJob(job('sync', 'done'))
+      await settle()
+      assert.equal(editor().locked, false)
+      assert.equal(editor().doc?.lines[0].text, 'from disk')
+      assert.equal(editor().dirty, false)
+      assert.equal(loads, 0, 'the song must keep playing')
+
+      editor().undo()
+      assert.equal(editor().doc?.lines[0].text, 'edited')
+    })
+
+    it('unlocks and keeps the lyrics when a sync is cancelled or cannot start', async () => {
+      await stores.startSync([0, 0])
+      assert.equal(ran('run_resync_range').length, 1)
+      stores.useJobsStore.getState().upsertJob(job('resync', 'cancelled'))
+      await settle()
+      assert.equal(editor().locked, false)
+      assert.equal(editor().doc?.lines[0].text, 'mine')
+
+      stores.useJobsStore.setState({ jobs: {} })
+      responses.run_auto_sync = () => {
+        throw new Error('AI isn\'t set up yet. Click "Set up AI" first.')
+      }
+      assert.equal(await stores.startSync(), false)
+      assert.equal(editor().locked, false)
+      assert.equal((stores.useUiStore.getState() as Record<string, unknown>).engineSetupOpen, true)
+    })
+
+    it('does not sync when the edits could not be saved', async () => {
+      editor().mutateDoc((d) => ({ ...d, lines: [{ ...d.lines[0], text: 'edited' }] }))
+      responses.save_project = () => {
+        throw new Error('disk full')
+      }
+      assert.equal(await stores.startSync(), false)
+      assert.equal(ran('run_auto_sync').length, 0)
+      assert.equal(editor().locked, false)
+      assert.equal(editor().doc?.lines[0].text, 'edited')
+    })
+
+    it('keeps edits made while a song downloads', async () => {
+      stores.useJobsStore.getState().upsertJob(job('download', 'running'))
+      assert.equal(editor().locked, false)
+      editor().mutateDoc((d) => ({ ...d, lines: [{ ...d.lines[0], text: 'typed meanwhile' }] }))
+      stores.useJobsStore.getState().upsertJob(job('download', 'done'))
+      await settle()
+      assert.equal(editor().doc?.lines[0].text, 'typed meanwhile')
+      assert.equal(editor().dirty, true)
+      assert.equal(loads, 1)
+    })
+
+    it('saves unplaced words as unplaced, and makes added lyrics undoable', async () => {
+      editor().mutateDoc((d) => ({
+        ...d,
+        lines: [{ ...d.lines[0], words: [{ text: 'mine', start_ms: 0, _parked: true }] }],
+      }))
+      await stores.useProjectStore.getState().saveActiveProject('manual')
+      assert.match(JSON.stringify(ran('save_project')[0].args), /"_parked":true/)
+      assert.equal(editor().doc?.lines[0].words?.[0]._parked, true)
+
+      responses.import_lyrics_text = () => ({ project, doc: makeDoc('added'), has_vocals: false, media_server_port: 41234 })
+      assert.equal(await stores.useProjectStore.getState().importLyricsText('txt', 'added'), true)
+      assert.equal(editor().doc?.lines[0].text, 'added')
+      editor().undo()
+      assert.equal(editor().doc?.lines[0].text, 'mine')
+    })
   })
 })

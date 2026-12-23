@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 pub const FORMAT_VERSION: &str = "1.0";
-pub const LRC_GAP_MS: u64 = 2000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SongMeta {
@@ -97,34 +96,49 @@ pub fn new_doc(lines: Vec<Line>, meta: &SongMeta, duration_ms: u64) -> LyricsDoc
     }
 }
 
+/// Start of the next placed word after `idx`, or the line end when `idx` is the last one.
+fn natural_word_end(words: &[Word], idx: usize, line_end_ms: u64) -> u64 {
+    words[idx + 1..]
+        .iter()
+        .find(|w| w.parked != Some(true))
+        .map(|w| w.start_ms)
+        .unwrap_or(line_end_ms)
+}
+
 pub fn parse_yaml(yaml_str: &str) -> Result<LyricsDoc, String> {
     let mut doc: LyricsDoc =
-        serde_yaml::from_str(yaml_str).map_err(|e| format!("Invalid lyricsfile YAML: {e}"))?;
+        serde_yaml::from_str(yaml_str).map_err(|e| format!("Invalid lyrics YAML: {e}"))?;
     if doc.version.is_empty() {
         doc.version = FORMAT_VERSION.to_string();
+    }
+    // Exported files give every word an end. When that end is just where the next word starts,
+    // drop it so the two words stay joined in the editor. Real pauses are kept.
+    for line in &mut doc.lines {
+        if let Some(words) = &mut line.words {
+            for i in 0..words.len() {
+                if words[i].end_ms == Some(natural_word_end(words, i, line.end_ms)) {
+                    words[i].end_ms = None;
+                }
+            }
+        }
     }
     Ok(doc)
 }
 
-pub fn dump_yaml(doc: &LyricsDoc, strict_lrclib: bool) -> Result<String, String> {
+/// YAML used for saved projects and save history. Word ends are only stored for real pauses.
+pub fn dump_yaml(doc: &LyricsDoc) -> Result<String, String> {
     let mut cleaned = doc.clone();
     if cleaned.version.is_empty() {
         cleaned.version = FORMAT_VERSION.to_string();
     }
 
     for line in &mut cleaned.lines {
-        if strict_lrclib {
-            line.role = None;
-        }
         if let Some(words) = &mut line.words {
             if words.is_empty() {
                 line.words = None;
             } else {
                 for w in words.iter_mut() {
-                    if strict_lrclib {
-                        w.end_ms = None;
-                        w.parked = None;
-                    } else if w.parked == Some(false) {
+                    if w.parked == Some(false) {
                         w.parked = None;
                     }
                 }
@@ -132,7 +146,79 @@ pub fn dump_yaml(doc: &LyricsDoc, strict_lrclib: bool) -> Result<String, String>
         }
     }
 
-    serde_yaml::to_string(&cleaned).map_err(|e| format!("Failed to serialize YAML: {e}"))
+    serde_yaml::to_string(&cleaned).map_err(|e| format!("Failed to write YAML: {e}"))
+}
+
+/// YAML that users export: every line and every word has both a start and an end.
+pub fn export_yaml(doc: &LyricsDoc) -> Result<String, String> {
+    let mut out = doc.clone();
+    for line in &mut out.lines {
+        if let Some(words) = &mut line.words {
+            for i in 0..words.len() {
+                let natural = natural_word_end(words, i, line.end_ms);
+                let start = words[i].start_ms;
+                let end = words[i].end_ms.filter(|e| *e > start).unwrap_or(natural);
+                words[i].end_ms = Some(end.max(start));
+            }
+            for w in words.iter_mut() {
+                w.parked = None;
+            }
+        }
+    }
+    dump_yaml(&out)
+}
+
+fn format_md_time(ms: u64) -> String {
+    format!("{:02}:{:02}.{:03}", ms / 60_000, (ms % 60_000) / 1_000, ms % 1_000)
+}
+
+fn escape_md(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.trim().chars() {
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '#') {
+            out.push('\\');
+        }
+        out.push(if c == '\n' || c == '\r' { ' ' } else { c });
+    }
+    out
+}
+
+/// Markdown export: song title, then each line with its start and end time.
+pub fn to_md(doc: &LyricsDoc) -> String {
+    let title = match doc.metadata.title.trim() {
+        "" => "Untitled song",
+        t => t,
+    };
+    let mut out = format!("# {}\n", escape_md(title));
+
+    let credits: Vec<String> = [&doc.metadata.artist, &doc.metadata.album]
+        .into_iter()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| escape_md(s))
+        .collect();
+    if !credits.is_empty() {
+        out.push_str(&format!("\n{}\n", credits.join(" · ")));
+    }
+
+    let mut wrote_line = false;
+    for line in doc.lines.iter().filter(|l| !l.text.trim().is_empty()) {
+        if !wrote_line {
+            out.push('\n');
+            wrote_line = true;
+        }
+        let note = if line.role.as_deref() == Some("bg") {
+            " *(background vocal)*"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "- `{} – {}` {}{note}\n",
+            format_md_time(line.start_ms),
+            format_md_time(line.end_ms),
+            escape_md(&line.text)
+        ));
+    }
+    out
 }
 
 fn lrc_stamp_re() -> &'static Regex {
@@ -154,22 +240,6 @@ fn parse_mm_ss(minutes: &str, seconds: &str) -> u64 {
     let m: f64 = minutes.parse().unwrap_or(0.0);
     let s: f64 = seconds.parse().unwrap_or(0.0);
     ((m * 60.0 + s) * 1000.0).round().max(0.0) as u64
-}
-
-pub fn format_lrc_time(ms: u64) -> String {
-    let total_cs = (ms + 5) / 10;
-    let minutes = total_cs / 6000;
-    let secs = (total_cs % 6000) / 100;
-    let cs = total_cs % 100;
-    format!("{minutes:02}:{secs:02}.{cs:02}")
-}
-
-fn lrc_bracket_stamp(ms: u64) -> String {
-    format!("[{}]", format_lrc_time(ms))
-}
-
-fn elrc_angle_stamp(ms: u64) -> String {
-    format!("<{}>", format_lrc_time(ms))
 }
 
 /// Parse line-level or enhanced LRC -> sorted `Vec<(start_ms, text)>`.
@@ -353,87 +423,6 @@ pub fn doc_from_plain(text: &str, meta: &SongMeta, duration_ms: u64) -> LyricsDo
     doc_from_timed(&pairs, meta, duration_ms)
 }
 
-/// Standard line-level LRC export.
-/// Emits `[mm:ss.xx] text`, plus an empty `[mm:ss.xx]` silence clear whenever the gap
-/// to the next line is >= 2000 ms or at the song outro.
-pub fn to_lrc(doc: &LyricsDoc) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for (i, line) in doc.lines.iter().enumerate() {
-        out.push(format!("{} {}", lrc_bracket_stamp(line.start_ms), line.text));
-        let next_start = doc.lines.get(i + 1).map(|l| l.start_ms);
-        let should_clear = match next_start {
-            None => true,
-            Some(ns) => ns >= line.end_ms && (ns - line.end_ms) >= LRC_GAP_MS,
-        };
-        if should_clear {
-            out.push(lrc_bracket_stamp(line.end_ms));
-        }
-    }
-    if out.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", out.join("\n"))
-    }
-}
-
-/// Enhanced word-level LRC export:
-/// `[mm:ss.xx] <mm:ss.xx>Word1 <mm:ss.xx>Word2`
-/// Inserts an explicit `<mm:ss.xx>` silence token when `word.end_ms < next_word.start_ms`
-/// (or when the last word has an explicit `end_ms < line.end_ms`).
-pub fn to_elrc(doc: &LyricsDoc) -> String {
-    let mut out: Vec<String> = Vec::new();
-
-    for (i, line) in doc.lines.iter().enumerate() {
-        let active_words: Vec<&Word> = line
-            .words
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .filter(|w| w.parked != Some(true))
-            .collect();
-
-        if active_words.is_empty() {
-            out.push(format!("{} {}", lrc_bracket_stamp(line.start_ms), line.text));
-        } else {
-            let mut body = String::new();
-            for (j, w) in active_words.iter().enumerate() {
-                body.push_str(&elrc_angle_stamp(w.start_ms));
-                body.push_str(&w.text);
-
-                let next_start = active_words
-                    .get(j + 1)
-                    .map(|nw| nw.start_ms)
-                    .unwrap_or(line.end_ms);
-
-                if let Some(end_ms) = w.end_ms {
-                    if end_ms > w.start_ms && end_ms < next_start {
-                        body.push_str(&elrc_angle_stamp(end_ms));
-                        if j + 1 < active_words.len() {
-                            body.push(' ');
-                        }
-                    }
-                }
-            }
-            out.push(format!("{} {}", lrc_bracket_stamp(line.start_ms), body));
-        }
-
-        let next_start = doc.lines.get(i + 1).map(|l| l.start_ms);
-        let should_clear = match next_start {
-            None => true,
-            Some(ns) => ns >= line.end_ms && (ns - line.end_ms) >= LRC_GAP_MS,
-        };
-        if should_clear {
-            out.push(lrc_bracket_stamp(line.end_ms));
-        }
-    }
-
-    if out.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", out.join("\n"))
-    }
-}
-
 /// Plain text export: one line per lyric line.
 pub fn to_txt(doc: &LyricsDoc) -> String {
     if doc.lines.is_empty() {
@@ -511,144 +500,73 @@ mod tests {
     }
 
     #[test]
-    fn yaml_extended_and_strict_roundtrip() {
-        let doc = sample_doc();
-
-        // Extended mode preserves role & word.end_ms
-        let extended = dump_yaml(&doc, false).unwrap();
-        assert!(extended.contains("role: bg"));
-        assert!(extended.contains("end_ms: 1800"));
-        let parsed_ext = parse_yaml(&extended).unwrap();
-        assert_eq!(parsed_ext.lines[0].words.as_ref().unwrap()[0].end_ms, Some(1800));
-        assert_eq!(parsed_ext.lines[1].role.as_deref(), Some("bg"));
-
-        // Strict LRCLIB v1.0 mode strips role, word.end_ms, and _parked
-        let strict = dump_yaml(&doc, true).unwrap();
-        assert!(!strict.contains("role:"));
-        assert!(!strict.contains("_parked"));
-        let parsed_strict = parse_yaml(&strict).unwrap();
-        assert_eq!(parsed_strict.lines[0].words.as_ref().unwrap()[0].end_ms, None);
-        assert_eq!(parsed_strict.lines[1].role, None);
-        assert_eq!(parsed_strict.lines[1].words.as_ref().unwrap()[1].parked, None);
+    fn saved_yaml_keeps_pauses_roles_and_unplaced_words() {
+        let saved = dump_yaml(&sample_doc()).unwrap();
+        assert!(saved.contains("role: bg"));
+        let parsed = parse_yaml(&saved).unwrap();
+        assert_eq!(parsed, sample_doc());
     }
 
     #[test]
-    fn lrc_export_gap_clears_and_roundtrip() {
-        let doc = LyricsDoc {
-            version: "1.0".to_string(),
-            metadata: LyricsMetadata {
-                title: "Gap Test".to_string(),
-                artist: "Artist".to_string(),
-                album: String::new(),
-                duration_ms: 20000,
-                instrumental: false,
-                language: "en".to_string(),
-            },
-            lines: vec![
-                Line {
-                    text: "Line one".to_string(),
-                    start_ms: 1000,
-                    end_ms: 2000,
-                    role: None,
-                    words: None,
-                },
-                // 3000ms gap (>= 2000ms) -> must emit clear line [00:02.00]
-                Line {
-                    text: "Line two".to_string(),
-                    start_ms: 5000,
-                    end_ms: 6500,
-                    role: None,
-                    words: None,
-                },
-                // 500ms gap (< 2000ms) -> must NOT emit clear line
-                Line {
-                    text: "Line three".to_string(),
-                    start_ms: 7000,
-                    end_ms: 9000,
-                    role: None,
-                    words: None,
-                },
-                // Outro -> must emit clear line [00:09.00]
-            ],
-        };
+    fn exported_yaml_gives_every_word_a_start_and_end() {
+        let yaml = export_yaml(&sample_doc()).unwrap();
+        assert!(!yaml.contains("_parked"));
+        assert!(yaml.contains("role: bg"));
 
-        let lrc = to_lrc(&doc);
-        let expected = "[00:01.00] Line one\n[00:02.00]\n[00:05.00] Line two\n[00:07.00] Line three\n[00:09.00]\n";
-        assert_eq!(lrc, expected);
+        let raw: LyricsDoc = serde_yaml::from_str(&yaml).unwrap();
+        let lead = raw.lines[0].words.as_ref().unwrap();
+        assert_eq!(lead[0].end_ms, Some(1800)); // real pause is kept
+        assert_eq!(lead[1].end_ms, Some(3500)); // last word ends with its line
+        for line in &raw.lines {
+            for w in line.words.as_deref().unwrap_or(&[]) {
+                assert!(w.end_ms.unwrap() >= w.start_ms);
+            }
+        }
+    }
 
-        let meta = SongMeta {
-            title: "Gap Test".to_string(),
-            artist: "Artist".to_string(),
-            album: String::new(),
-            language: "en".to_string(),
-        };
-        let parsed = doc_from_lrc(&lrc, &meta, 20000).unwrap();
+    #[test]
+    fn importing_an_exported_yaml_keeps_words_joined() {
+        let mut doc = sample_doc();
+        doc.lines[1].words.as_mut().unwrap()[1].parked = None;
+        let back = parse_yaml(&export_yaml(&doc).unwrap()).unwrap();
+        assert_eq!(back, doc);
+    }
+
+    #[test]
+    fn markdown_has_title_and_line_times() {
+        let md = to_md(&sample_doc());
+        assert!(md.starts_with("# Test Song\n\nTest Artist · Test Album\n\n"));
+        assert!(md.contains("- `00:01.000 – 00:03.500` Hello world\n"));
+        assert!(md.contains("(yeah yeah) *(background vocal)*\n"));
+
+        let mut plain = LyricsDoc::default();
+        assert_eq!(to_md(&plain), "# Untitled song\n");
+        plain.metadata.title = "f**k_it".to_string();
+        assert_eq!(to_md(&plain), "# f\\*\\*k\\_it\n");
+    }
+
+    #[test]
+    fn lrc_import_uses_empty_stamps_as_line_ends() {
+        let lrc = "[00:01.00] Line one\n[00:02.00]\n[00:05.00] Line two\n[00:07.00] Line three\n[00:09.00]\n";
+        let parsed = doc_from_lrc(lrc, &SongMeta::default(), 20000).unwrap();
         assert_eq!(parsed.lines.len(), 3);
-        assert_eq!(parsed.lines[0].start_ms, 1000);
-        assert_eq!(parsed.lines[0].end_ms, 2000); // exact recovery from gap clear!
-        assert_eq!(parsed.lines[1].start_ms, 5000);
-        assert_eq!(parsed.lines[1].end_ms, 6950); // next_start - 50
-        assert_eq!(parsed.lines[2].start_ms, 7000);
-        assert_eq!(parsed.lines[2].end_ms, 9000); // exact recovery from outro clear!
+        assert_eq!((parsed.lines[0].start_ms, parsed.lines[0].end_ms), (1000, 2000));
+        assert_eq!((parsed.lines[1].start_ms, parsed.lines[1].end_ms), (5000, 6950));
+        assert_eq!((parsed.lines[2].start_ms, parsed.lines[2].end_ms), (7000, 9000));
     }
 
     #[test]
-    fn elrc_export_breath_gap_and_roundtrip() {
-        let doc = LyricsDoc {
-            version: "1.0".to_string(),
-            metadata: LyricsMetadata {
-                duration_ms: 20000,
-                ..Default::default()
-            },
-            lines: vec![Line {
-                text: "Hello world again".to_string(),
-                start_ms: 12400,
-                end_ms: 15800,
-                role: None,
-                words: Some(vec![
-                    Word {
-                        text: "Hello ".to_string(),
-                        start_ms: 12400,
-                        end_ms: Some(13100), // breath gap 13100..14200
-                        parked: None,
-                    },
-                    Word {
-                        text: "world ".to_string(),
-                        start_ms: 14200,
-                        end_ms: None,
-                        parked: None,
-                    },
-                    Word {
-                        text: "again".to_string(),
-                        start_ms: 14900,
-                        end_ms: None,
-                        parked: None,
-                    },
-                ]),
-            }],
-        };
-
-        let elrc = to_elrc(&doc);
-        assert!(elrc.contains("[00:12.40] <00:12.40>Hello <00:13.10> <00:14.20>world <00:14.90>again"));
-        assert!(elrc.contains("[00:15.80]"));
-
-        let parsed = doc_from_lrc(&elrc, &SongMeta::default(), 20000).unwrap();
-        assert_eq!(parsed.lines.len(), 1);
+    fn enhanced_lrc_import_reads_words_and_pauses() {
+        let elrc = "[00:12.40] <00:12.40>Hello <00:13.10> <00:14.20>world <00:14.90>again\n[00:15.80]\n";
+        let parsed = doc_from_lrc(elrc, &SongMeta::default(), 20000).unwrap();
         let line = &parsed.lines[0];
         assert_eq!(line.text, "Hello world again");
-        assert_eq!(line.start_ms, 12400);
-        assert_eq!(line.end_ms, 15800);
+        assert_eq!((line.start_ms, line.end_ms), (12400, 15800));
         let words = line.words.as_ref().unwrap();
         assert_eq!(words.len(), 3);
-        assert_eq!(words[0].text, "Hello ");
-        assert_eq!(words[0].start_ms, 12400);
-        assert_eq!(words[0].end_ms, Some(13100));
-        assert_eq!(words[1].text, "world ");
-        assert_eq!(words[1].start_ms, 14200);
-        assert_eq!(words[1].end_ms, None);
-        assert_eq!(words[2].text, "again");
-        assert_eq!(words[2].start_ms, 14900);
-        assert_eq!(words[2].end_ms, None);
+        assert_eq!((words[0].start_ms, words[0].end_ms), (12400, Some(13100)));
+        assert_eq!((words[1].start_ms, words[1].end_ms), (14200, None));
+        assert_eq!((words[2].start_ms, words[2].end_ms), (14900, None));
     }
 
     #[test]

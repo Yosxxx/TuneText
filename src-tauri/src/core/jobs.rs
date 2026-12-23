@@ -47,7 +47,6 @@ pub struct EngineStatus {
     pub device: String,
     pub model: Option<String>,
     pub vram_mb: Option<u64>,
-    pub nvenc_available: bool,
     pub ffmpeg_path: Option<String>,
 }
 

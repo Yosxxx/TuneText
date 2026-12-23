@@ -3,7 +3,6 @@ import { logAction, logError } from '@/lib/logger'
 import type {
   ExportFormat,
   ImportLyricsKind,
-  KaraokeStyle,
   LyricsDoc,
 } from '@/types/lyrics'
 import type {
@@ -15,7 +14,6 @@ import type {
   ProjectSummary,
   SaveHistoryEntry,
   SaveReason,
-  SequenceConfig,
   SongMeta,
 } from '@/types/project'
 import type {
@@ -23,7 +21,6 @@ import type {
   JobInfo,
   LrclibTrack,
   PeaksMeta,
-  PythonEnvReport,
 } from '@/types/jobs'
 
 export function isTauriRuntime(): boolean {
@@ -68,8 +65,6 @@ export const tauriApi = {
     projectId: string
     doc?: LyricsDoc | null
     meta?: SongMeta | null
-    sequence?: SequenceConfig | null
-    karaokeStyle?: KaraokeStyle | null
     synced?: boolean | null
     reason?: SaveReason | null
   }) => tracedInvoke<Project>('save_project', { params }),
@@ -94,21 +89,11 @@ export const tauriApi = {
   generatePeaks: (projectId: string, src: 'audio' | 'vocals') =>
     tracedInvoke<PeaksMeta>('generate_peaks', { projectId, src }),
 
-  // Lyrics import / export, video render & LRCLIB.net
+  // Lyrics import / export, LRCLIB.net
   importLyricsText: (projectId: string, kind: ImportLyricsKind, text: string) =>
     tracedInvoke<ProjectBundle>('import_lyrics_text', { projectId, kind, text }),
-  exportLyricsText: (projectId: string, format: ExportFormat, savePath?: string | null) =>
-    tracedInvoke<string>('export_lyrics_text', {
-      projectId,
-      format,
-      savePath: savePath ?? null,
-    }),
-  exportKaraokeVideo: (params: {
-    projectId: string
-    height?: number | null
-    useNvenc?: boolean | null
-    outputPath?: string | null
-  }) => tracedInvoke<JobInfo>('export_karaoke_video', { params }),
+  exportLyricsText: (projectId: string, format: ExportFormat, doc: LyricsDoc, savePath: string) =>
+    tracedInvoke<void>('export_lyrics_text', { projectId, format, doc, savePath }),
   searchLrclib: (params: {
     query?: string | null
     trackName?: string | null
@@ -116,14 +101,7 @@ export const tauriApi = {
   }) => tracedInvoke<LrclibTrack[]>('search_lrclib', { params }),
 
   // Warm AI Worker, Engine Setup & URL Download
-  detectPythonEnvs: () => tracedInvoke<string[]>('detect_python_envs'),
-  inspectEngineEnv: (pythonPath?: string | null) =>
-    tracedInvoke<PythonEnvReport>('inspect_engine_env', { pythonPath: pythonPath ?? null }),
-  installWorkerPackages: (pythonPath: string, packages: string[]) =>
-    tracedInvoke<JobInfo>('install_worker_packages', { pythonPath, packages }),
-  setupManagedEngine: (useCuda: boolean) =>
-    tracedInvoke<JobInfo>('setup_managed_engine', { useCuda }),
-  freeVram: () => tracedInvoke<EngineStatus>('free_vram'),
+  setupManagedEngine: () => tracedInvoke<JobInfo>('setup_managed_engine'),
   separateVocalsOnly: (projectId: string, device?: string | null) =>
     tracedInvoke<JobInfo>('separate_vocals_only', { projectId, device: device ?? null }),
   runAutoSync: (params: {

@@ -501,6 +501,18 @@ export function unparkWordAt(
   return nextDoc
 }
 
+export function findUnplacedWords(
+  doc: LyricsDoc | null,
+): Array<{ lineIdx: number; wordIdx: number }> {
+  const out: Array<{ lineIdx: number; wordIdx: number }> = []
+  doc?.lines.forEach((line, lineIdx) => {
+    line.words?.forEach((w, wordIdx) => {
+      if (w._parked === true) out.push({ lineIdx, wordIdx })
+    })
+  })
+  return out
+}
+
 export function interpolateRemainingParkedWords(doc: LyricsDoc): LyricsDoc {
   const hasParked = doc.lines.some((l) => l.words?.some((w) => w._parked === true))
   if (!hasParked) return doc
