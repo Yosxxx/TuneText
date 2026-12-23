@@ -101,7 +101,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     const layout = computeTrackLayout(hts)
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     const w = Math.max(100, sizeRef.current.width)
-    const h = Math.max(120, sizeRef.current.height, layout.totalHeight)
+    // Exactly the visible height: a taller canvas would be squashed and clicks would miss.
+    const h = sizeRef.current.height || 120
 
     const targetW = Math.floor(w * dpr)
     const targetH = Math.floor(h * dpr)

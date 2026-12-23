@@ -22,6 +22,25 @@ export interface TrackHeights {
   parked: number
 }
 
+/**
+ * Shrink the tracks evenly when the panel is too short for them, so every row stays visible
+ * and the labels, the drawing and the click areas keep using the same numbers.
+ */
+export function fitTrackHeights(heights: TrackHeights, available: number): TrackHeights {
+  const tracks = heights.audio + heights.vocals + heights.lines + heights.words + heights.parked
+  const room = available - heights.ruler
+  if (available <= 0 || tracks <= room) return heights
+  const scale = Math.max(0.5, room / tracks)
+  return {
+    ruler: heights.ruler,
+    audio: Math.floor(heights.audio * scale),
+    vocals: Math.floor(heights.vocals * scale),
+    lines: Math.floor(heights.lines * scale),
+    words: Math.floor(heights.words * scale),
+    parked: Math.floor(heights.parked * scale),
+  }
+}
+
 export interface TrackLayout {
   rulerY: number
   audioY: number

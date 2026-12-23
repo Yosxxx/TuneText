@@ -1,7 +1,8 @@
-import { useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { ToolStrip } from '@/components/workspace/ToolStrip'
 import {
   DEFAULT_TRACK_HEIGHTS,
+  fitTrackHeights,
   type TrackHeights,
   type TrackKey,
 } from '@/engine/timeline/renderer'
@@ -15,6 +16,18 @@ export function TimelinePanel() {
   const [headerWidth, setHeaderWidth] = useState(112)
   const [heights, setHeights] = useState<TrackHeights>({ ...DEFAULT_TRACK_HEIGHTS })
   const [fitNonce, setFitNonce] = useState(0)
+
+  const rowsRef = useRef<HTMLDivElement>(null)
+  const [rowsHeight, setRowsHeight] = useState(0)
+  const fitted = useMemo(() => fitTrackHeights(heights, rowsHeight), [heights, rowsHeight])
+
+  useEffect(() => {
+    const el = rowsRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setRowsHeight(el.clientHeight))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const startHeaderResize = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -75,11 +88,11 @@ export function TimelinePanel() {
           style={{ width: headerWidth }}
           className="relative flex shrink-0 flex-col border-r border-[#303030] bg-[#161616] select-none"
         >
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div ref={rowsRef} className="min-h-0 flex-1 overflow-hidden">
             {trackMeta.map((t) => (
               <div
                 key={t.key}
-                style={{ height: heights[t.key] }}
+                style={{ height: fitted[t.key] }}
                 className={cn(
                   'relative flex items-center justify-between border-b border-[#303030] px-2 text-[10px]',
                   t.key === 'ruler' ? 'bg-[#1B1B1B]' : 'bg-[#161616]',
@@ -125,7 +138,7 @@ export function TimelinePanel() {
         </div>
 
         {/* High-DPI 120fps Canvas Viewport */}
-        <TimelineCanvas heights={heights} fitNonce={fitNonce} />
+        <TimelineCanvas heights={fitted} fitNonce={fitNonce} />
       </div>
     </div>
   )

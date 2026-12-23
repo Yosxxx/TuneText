@@ -10,6 +10,11 @@ import {
   ppsToZoomSlider,
   zoomSliderToPps,
 } from '../timelineZoom.ts'
+import {
+  computeTrackLayout,
+  DEFAULT_TRACK_HEIGHTS,
+  fitTrackHeights,
+} from '../../engine/timeline/renderer.ts'
 
 describe('timelineZoom', () => {
   it('maps pps logarithmically to/from 0..100 slider across full 5..800 range', () => {
@@ -101,5 +106,20 @@ describe('timelineZoom', () => {
     })
     assert.equal(leftZoom.pps, 200)
     assert.equal(leftZoom.scrollMs, 15_000)
+  })
+})
+
+describe('fitTrackHeights', () => {
+  it('leaves the tracks alone when they fit', () => {
+    assert.equal(fitTrackHeights(DEFAULT_TRACK_HEIGHTS, 238), DEFAULT_TRACK_HEIGHTS)
+    assert.equal(fitTrackHeights(DEFAULT_TRACK_HEIGHTS, 0), DEFAULT_TRACK_HEIGHTS)
+  })
+
+  it('keeps every row, including unplaced words, inside a shorter panel', () => {
+    for (const available of [237, 212, 180, 140]) {
+      const layout = computeTrackLayout(fitTrackHeights(DEFAULT_TRACK_HEIGHTS, available))
+      assert.ok(layout.totalHeight <= available, `${layout.totalHeight} > ${available}`)
+      assert.ok(layout.totalHeight > layout.parkedY)
+    }
   })
 })
