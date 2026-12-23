@@ -58,8 +58,6 @@ pub fn run() {
             projects::delete_project,
             projects::get_save_history,
             projects::restore_save_snapshot,
-            projects::scan_legacy_projects,
-            projects::import_legacy_project,
             // Media, tags, waveforms
             media::extract_media_tags,
             media::attach_media,

@@ -68,10 +68,8 @@ pub fn detect_existing_venvs() -> Vec<String> {
     candidates.push(managed_engine_python_path());
 
     if let Some(desktop) = dirs::desktop_dir() {
-        candidates.push(desktop.join("LyricSyncer").join(".venv").join("Scripts").join("python.exe"));
         candidates.push(desktop.join("LRCLIB SYNC").join(".venv").join("Scripts").join("python.exe"));
     }
-    candidates.push(PathBuf::from(r"C:\Users\Yos\Desktop\LyricSyncer\.venv\Scripts\python.exe"));
     candidates.push(PathBuf::from(r"C:\Users\Yos\Desktop\LRCLIB SYNC\.venv\Scripts\python.exe"));
 
     for c in candidates {

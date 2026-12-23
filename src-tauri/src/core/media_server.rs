@@ -312,8 +312,7 @@ async fn stream_file_with_range(path: PathBuf, headers: &HeaderMap) -> Response 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::projects::MediaMode;
-    use std::path::Path;
+    use crate::core::projects::{CreateProjectParams, MediaMode, PartialSongMeta};
     use tempfile::tempdir;
 
     #[test]
@@ -326,19 +325,38 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=200-100", 1000), None);
     }
 
-    #[tokio::test]
-    async fn integration_import_real_legacy_project_peaks_and_http_206() {
-        let candidates = [
-            Path::new(r"C:\Users\Yos\Desktop\LyricSyncer\projects\Naykilla---MMG-My-Mine-Gueh"),
-            Path::new(r"C:\Users\Yos\Desktop\LRCLIB SYNC\projects\Naykilla---MMG-My-Mine-Gueh"),
-        ];
-        let Some(source_dir) = candidates.into_iter().find(|p| p.join("project.json").is_file()) else {
-            // Skip cleanly on CI machines without the local reference project
-            return;
-        };
+    fn write_test_wav(path: &std::path::Path, seconds: u32) {
+        let sample_rate: u32 = 8000;
+        let num_samples = sample_rate * seconds;
+        let data_bytes = num_samples * 2;
+        let mut buf = Vec::with_capacity(44 + data_bytes as usize);
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        buf.extend_from_slice(b"WAVE");
+        buf.extend_from_slice(b"fmt ");
+        buf.extend_from_slice(&16u32.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        buf.extend_from_slice(&1u16.to_le_bytes()); // mono
+        buf.extend_from_slice(&sample_rate.to_le_bytes());
+        buf.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        buf.extend_from_slice(&2u16.to_le_bytes());
+        buf.extend_from_slice(&16u16.to_le_bytes());
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&data_bytes.to_le_bytes());
+        for i in 0..num_samples {
+            let v = ((i as f32 * 0.1).sin() * 12000.0) as i16;
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        std::fs::write(path, buf).unwrap();
+    }
 
-        // Import into a temporary TuneText workspace (100% read-only on source_dir!)
+    #[tokio::test]
+    async fn integration_workspace_project_peaks_and_http_206() {
         let ws_dir = tempdir().unwrap();
+        let media_dir = tempdir().unwrap();
+        let wav_path = media_dir.path().join("tone.wav");
+        write_test_wav(&wav_path, 2);
+
         let settings = Arc::new(RwLock::new(AppSettings {
             workspace_dir: ws_dir.path().to_string_lossy().to_string(),
             ..Default::default()
@@ -348,27 +366,20 @@ mod tests {
         let store = WorkspaceStore::new(ws_dir.path()).unwrap();
 
         let bundle = store
-            .import_legacy_project(source_dir, MediaMode::Linked, port)
+            .create_project(
+                CreateProjectParams {
+                    name: "HTTP 206 Test".to_string(),
+                    meta: PartialSongMeta {
+                        title: Some("Tone".to_string()),
+                        artist: Some("TuneText".to_string()),
+                        ..Default::default()
+                    },
+                    media_path: Some(wav_path.to_string_lossy().to_string()),
+                    media_mode: Some(MediaMode::Linked),
+                },
+                port,
+            )
             .unwrap();
-
-        // Verify metadata & 40+ lyrics lines
-        assert_eq!(bundle.project.meta.artist, "Naykilla");
-        assert!(bundle.project.meta.title.contains("MMG"));
-        assert!(bundle.project.synced);
-        let doc = bundle.doc.as_ref().expect("lyrics doc should be loaded");
-        assert!(
-            doc.lines.len() >= 40,
-            "expected >=40 lines, got {}",
-            doc.lines.len()
-        );
-
-        // Verify video probe
-        let media = bundle.project.media.as_ref().expect("media should be attached");
-        assert_eq!(media.mode, MediaMode::Linked);
-        assert_eq!(media.missing, Some(false));
-        assert!(media.duration_ms > 180_000);
-        assert_eq!(media.width, Some(1280));
-        assert_eq!(media.height, Some(720));
 
         // Verify HTTP 206 Partial Content range streaming against the live axum server
         let client = reqwest::Client::new();
@@ -409,10 +420,9 @@ mod tests {
                 Some("1000")
             );
             let peak_bytes = peaks_resp.bytes().await.unwrap();
-            // ~219.6s at 1000 peaks/s -> ~219,000 bytes
             assert!(
-                peak_bytes.len() > 200_000,
-                "expected >200,000 peak bytes, got {}",
+                peak_bytes.len() >= 1500,
+                "expected >=1500 peak bytes for 2s audio, got {}",
                 peak_bytes.len()
             );
         }
