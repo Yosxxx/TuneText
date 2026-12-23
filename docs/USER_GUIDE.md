@@ -20,6 +20,10 @@ The steps only guide you. You can ignore them and use the other panels in any or
 
 When you paste a link you can pick a **Video quality**, from **144p** to **Max**. It only changes the picture. The sound is always the best available, so AI times the words just as well at 144p. If the video doesn't have the quality you picked, you get the nearest one.
 
+### If a download fails
+
+YouTube sometimes refuses a download for a short while. TuneText tries several times by itself. If it still fails, click **Try again** after a few minutes, or use a song file from your computer.
+
 ## Pick a quality
 
 | Quality | Use it when |
