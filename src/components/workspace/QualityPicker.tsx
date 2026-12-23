@@ -9,10 +9,10 @@ export function QualityPicker({ disabled = false }: { disabled?: boolean }) {
 
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[11px] font-medium text-muted-foreground">Quality</span>
+      <span className="text-[11px] font-medium text-muted-foreground">AI quality</span>
       <div
         role="group"
-        aria-label="Quality"
+        aria-label="AI quality"
         className="grid grid-cols-3 gap-1 rounded-md border border-border bg-surface-recessed p-0.5"
       >
         {SYNC_QUALITIES.map((q) => (

@@ -201,7 +201,7 @@ export function SyncPanel() {
   ) : (
     <Button className="w-full" disabled={starting || locked} onClick={() => void handleSync()}>
       {starting ? <Loader2 className="animate-spin" /> : <AudioLines />}
-      Sync lyrics
+      Sync with AI
     </Button>
   )
 
@@ -210,7 +210,7 @@ export function SyncPanel() {
     : !hasSong
       ? null
       : lineCount === 0
-        ? 'Add the words first, then sync them to the song.'
+        ? 'Add the words first. Then AI can time them to the song.'
         : needsSetup
           ? 'Syncing uses AI on this computer. You set it up once.'
           : 'Listens to the song and times every word. Undo brings back your old timing.'
@@ -256,6 +256,13 @@ export function SyncPanel() {
 
         <div className="flex flex-col gap-1.5 pt-1">
           {action}
+          {/* Always in view, so it is clear where AI starts. */}
+          {!job && (!hasSong || lineCount === 0) && (
+            <Button variant="secondary" className="w-full" disabled>
+              <AudioLines />
+              Sync with AI
+            </Button>
+          )}
           {syncWhenReadyId === project.id && !job && (
             <p className="text-[10px] leading-relaxed text-foreground">
               Syncing starts by itself when everything is ready.{' '}

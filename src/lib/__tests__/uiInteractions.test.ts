@@ -593,14 +593,15 @@ describe('UI component interaction and regression checks (real React SSR via esb
     ui.useProjectStore.setState({ activeBundle: bundle, activeProject: bundle.project })
 
     assert.match(render(), /Add lyrics</)
+    assert.match(render(), /disabled=""[^>]*>(?:(?!<\/button>).)*Sync with AI</)
 
     ui.useEditorStore.getState().loadDoc(bundle.doc, true)
     const html = render()
-    for (const label of ['Title', 'Artist', 'Album', 'Language', 'Fast', 'Balanced', 'Best']) {
+    for (const label of ['Title', 'Artist', 'Album', 'Language', 'AI quality', 'Fast', 'Balanced', 'Best']) {
       assert.match(html, new RegExp(`>${label}<`))
     }
     assert.match(html, /aria-pressed="true"[^>]*>Balanced</)
-    assert.match(html, /Sync lyrics</)
+    assert.match(html, /Sync with AI</)
     assert.doesNotMatch(
       readableText(html),
       /whisper|large-v3|turbo|CUDA|VRAM|stem|LRCLIB|Karaoke|Font/i,

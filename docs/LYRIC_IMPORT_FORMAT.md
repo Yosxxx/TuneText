@@ -75,7 +75,7 @@ After any file or pasted text is read, words in `( )` are separated (`src/lib/ba
 - Each remaining line becomes one `Line` entry.
 - Because plain text has no timestamps:
   - Project `synced` is marked `false`.
-  - Lines are spaced evenly across `[8%, 88%]` of the media duration (or `3000 ms * line_count` if no media duration is known) so they are immediately visible on the timeline for timing by hand (`T`) or **Sync lyrics**.
+  - Lines are spaced evenly across `[8%, 88%]` of the media duration (or `3000 ms * line_count` if no media duration is known) so they are immediately visible on the timeline for timing by hand (`T`) or **Sync with AI**.
 
 ### Valid Example (`.txt`)
 ```text

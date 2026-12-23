@@ -7,7 +7,7 @@ TuneText times song lyrics. You give it a song and the words, and it gives you a
 1. **Start a project.** Click **New project** and choose a song or video from your computer, or paste a YouTube link. Link downloads need step 3, so a link you add early waits and then downloads by itself. A progress bar shows at the bottom right. TuneText then asks if you want to sync right away. **Sync now** walks you through the next steps and starts by itself when everything is ready. **Not now** just opens your project.
 2. **Add the lyrics.** Click **Add lyrics**, then paste the words, open a file, or search online.
 3. **Set up AI.** You do this once. Click **Set up AI** and leave it to download. It is several gigabytes.
-4. **Sync.** In the **Sync** panel, pick the language and a quality, then click **Sync lyrics**.
+4. **Sync.** In the **Sync** panel, pick the language and an AI quality, then click **Sync with AI**. The button turns on once the song and the words are in.
 5. **Check it.** Play the song. The word being sung lights up in the **Preview**. Fix anything that is off.
 6. **Export.** Click **Export** at the top right.
 
