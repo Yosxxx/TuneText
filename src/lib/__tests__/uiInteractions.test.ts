@@ -58,6 +58,7 @@ interface BundledUiHarness {
   EngineSetupDialog: ReactTypes.ComponentType<Record<string, unknown>>
   AddLyricsBody: ReactTypes.ComponentType<Record<string, unknown>>
   SyncBanner: ReactTypes.ComponentType<Record<string, unknown>>
+  SyncPromptDialog: ReactTypes.ComponentType<Record<string, unknown>>
   ProgramPanel: ReactTypes.ComponentType<Record<string, unknown>>
   useProjectStore: {
     setState: (partial: Record<string, unknown>) => void
@@ -203,6 +204,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
       import { EngineSetupDialog } from '@/components/dialogs/EngineSetupDialog'
       import { AddLyricsBody } from '@/components/dialogs/AddLyricsDialog'
       import { SyncBanner } from '@/components/shell/SyncBanner'
+      import { SyncPromptDialog } from '@/components/dialogs/SyncPromptDialog'
       import { ProgramPanel } from '@/components/workspace/panels/ProgramPanel'
       import { useProjectStore } from '@/store/projectStore'
       import { useEditorStore } from '@/store/editorStore'
@@ -230,6 +232,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
         EngineSetupDialog,
         AddLyricsBody,
         SyncBanner,
+        SyncPromptDialog,
         ProgramPanel,
         useProjectStore,
         useEditorStore,
@@ -675,6 +678,17 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.match(html, /Set up AI/)
     assert.match(html, /several gigabytes/)
     assert.doesNotMatch(html, /Python|CUDA|VRAM|torch|whisper|demucs|LyricSyncer|LRCLIB/i)
+  })
+
+  it('asks about syncing after a project is created, and can be skipped', () => {
+    const { React, renderToStaticMarkup, SyncPromptDialog } = ui
+    ui.useUiStore.setState({ syncPromptOpen: true })
+    const html = renderToStaticMarkup(React.createElement(SyncPromptDialog))
+    ui.useUiStore.setState({ syncPromptOpen: false })
+    assert.match(html, /Sync the lyrics right away\?/)
+    assert.match(html, /Not now/)
+    assert.match(html, /Sync now/)
+    assert.doesNotMatch(readableText(html), /Set up AI/)
   })
 
   it('Add Lyrics offers paste, file and online search in one window', () => {

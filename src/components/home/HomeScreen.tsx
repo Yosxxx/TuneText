@@ -36,7 +36,7 @@ import {
 } from '@/components/ui/select'
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
 import { logAction } from '@/lib/logger'
-import { downloadSong } from '@/lib/syncController'
+import { downloadSong, isSongLink } from '@/lib/syncController'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { useProjectStore } from '@/store/projectStore'
@@ -238,10 +238,20 @@ export function HomeScreen() {
         onOpenChange={setNewProjectOpen}
         onCreate={async (payload) => {
           const { mediaUrlInput, ...createParams } = payload
+          if (mediaUrlInput && !isSongLink(mediaUrlInput)) {
+            toast.error('Paste a full link that starts with https://')
+            return false
+          }
           const res = await createProject(createParams)
           if (res) {
             setNewProjectOpen(false)
-            if (mediaUrlInput) await downloadSong(res.project.id, mediaUrlInput)
+            if (mediaUrlInput) {
+              await downloadSong(res.project.id, mediaUrlInput, { offerSetup: false })
+            }
+            // Without a song there is nothing to sync yet.
+            if (mediaUrlInput || createParams.mediaPath) {
+              useUiStore.getState().setSyncPromptOpen(true)
+            }
           }
           return Boolean(res)
         }}

@@ -16,6 +16,7 @@ import { logAction, logError } from '@/lib/logger'
 import { detectLyricsKind } from '@/lib/lyricsKind'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
+import { continueWaitingSync } from '@/lib/syncController'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { LrclibTrack } from '@/types/jobs'
@@ -52,7 +53,10 @@ export function AddLyricsBody({ onDone }: { onDone: () => void }) {
     setAdding(true)
     try {
       const kind = detectLyricsKind(text, fileName)
-      if (await useProjectStore.getState().importLyricsText(kind, text)) onDone()
+      if (await useProjectStore.getState().importLyricsText(kind, text)) {
+        onDone()
+        void continueWaitingSync({ ask: true })
+      }
     } finally {
       setAdding(false)
     }

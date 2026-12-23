@@ -62,9 +62,13 @@ export function findRunningDownload(
   )
 }
 
-function waitForSetup(projectId: string, url: string): void {
+export function isSongLink(link: string): boolean {
+  return /^https?:\/\/\S+$/i.test(link.trim())
+}
+
+function waitForSetup(projectId: string, url: string, offerSetup: boolean): void {
   usePendingLinks.getState().setLink(projectId, url)
-  if (findRunningSetup(useJobsStore.getState().jobs)) {
+  if (!offerSetup || findRunningSetup(useJobsStore.getState().jobs)) {
     toast.info('Your song downloads as soon as the AI setup is done.')
   } else {
     toast.info('Set up AI first. Your song downloads right after.')
@@ -75,10 +79,15 @@ function waitForSetup(projectId: string, url: string): void {
 /**
  * Download a project's song from a link. The AI setup also installs the downloader, so before
  * that is done the link is kept and starts by itself later. Resolves to false for a bad link.
+ * `offerSetup: false` keeps the setup window closed.
  */
-export async function downloadSong(projectId: string, link: string): Promise<boolean> {
+export async function downloadSong(
+  projectId: string,
+  link: string,
+  { offerSetup = true } = {},
+): Promise<boolean> {
   const url = link.trim()
-  if (!/^https?:\/\/\S+$/i.test(url)) {
+  if (!isSongLink(url)) {
     toast.error('Paste a full link that starts with https://')
     return false
   }
@@ -88,7 +97,7 @@ export async function downloadSong(projectId: string, link: string): Promise<boo
   }
   const { engineStatus, jobs } = useJobsStore.getState()
   if (getAiStatus(engineStatus, jobs) === 'setup' || findRunningSetup(jobs)) {
-    waitForSetup(projectId, url)
+    waitForSetup(projectId, url, offerSetup)
     return true
   }
   try {
@@ -99,7 +108,7 @@ export async function downloadSong(projectId: string, link: string): Promise<boo
   } catch (err) {
     logError('download', 'start:error', err, { projectId })
     if (isSetupError(err instanceof Error ? err.message : String(err))) {
-      waitForSetup(projectId, url)
+      waitForSetup(projectId, url, offerSetup)
       return true
     }
     reportAiError('Could not start the download', err)
@@ -178,6 +187,43 @@ export async function startSync(range?: readonly [number, number]): Promise<bool
   }
 }
 
+/** The user wants this project synced now. Asks for whatever is missing, one step at a time. */
+export async function syncWhenReady(): Promise<void> {
+  const project = useProjectStore.getState().activeProject
+  if (!project) return
+  useUiStore.getState().setSyncWhenReadyId(project.id)
+  await continueWaitingSync({ ask: true })
+}
+
+/**
+ * Start the sync the user asked for, if nothing is missing any more. `ask` opens the window for
+ * the next missing step, so use it only right after something the user did.
+ */
+export async function continueWaitingSync({ ask = false } = {}): Promise<void> {
+  const ui = useUiStore.getState()
+  const project = useProjectStore.getState().activeProject
+  const editor = useEditorStore.getState()
+  if (!project || ui.syncWhenReadyId !== project.id || editor.locked) return
+  if (!editor.doc || editor.doc.lines.length === 0) {
+    if (ask) ui.setAddLyricsOpen(true)
+    return
+  }
+  const { engineStatus, jobs } = useJobsStore.getState()
+  if (findRunningSetup(jobs)) return
+  if (getAiStatus(engineStatus, jobs) === 'setup') {
+    if (ask) ui.setEngineSetupOpen(true)
+    return
+  }
+  if (!project.media || project.media.missing) {
+    const onItsWay =
+      findRunningDownload(jobs, project.id) || usePendingLinks.getState().links[project.id]
+    if (ask && !onItsWay) ui.setRelinkMediaOpen(true)
+    return
+  }
+  ui.setSyncWhenReadyId(null)
+  await startSync()
+}
+
 function refreshLock(): void {
   const projectId = useProjectStore.getState().activeProject?.id
   useEditorStore
@@ -194,7 +240,12 @@ async function handleJobEnd(job: JobInfo): Promise<void> {
     } catch (err) {
       logError('jobs', 'refreshEngineStatus:error', err)
     }
-    if (job.status === 'done') await startWaitingDownloads()
+    if (job.status === 'done') {
+      await startWaitingDownloads()
+      await continueWaitingSync()
+    } else {
+      useUiStore.getState().setSyncWhenReadyId(null)
+    }
     return
   }
 
@@ -218,11 +269,15 @@ async function handleJobEnd(job: JobInfo): Promise<void> {
     if (job.status === 'done') {
       if (await projectStore.applyJobResult(job.kind)) {
         toast.success(job.kind === 'download' ? 'Song downloaded' : 'Vocals ready')
+        await continueWaitingSync()
       }
     } else if (job.status === 'error') {
       toast.error(
         `${job.kind === 'download' ? 'Download' : 'Vocals'} failed: ${job.error ?? 'Unknown error'}`,
       )
+    }
+    if (job.kind === 'download' && job.status !== 'done') {
+      useUiStore.getState().setSyncWhenReadyId(null)
     }
   }
 }
@@ -244,7 +299,11 @@ export function installJobWatcher(): () => void {
     }
   })
   const stopProject = useProjectStore.subscribe((state, prev) => {
-    if (state.activeProject?.id !== prev.activeProject?.id) refreshLock()
+    if (state.activeProject?.id !== prev.activeProject?.id) {
+      refreshLock()
+      // Never start a sync by surprise in a project the user left and came back to.
+      useUiStore.getState().setSyncWhenReadyId(null)
+    }
     const project = state.activeProject
     // The user chose a file instead, so the waiting link must not replace it.
     if (project?.media && usePendingLinks.getState().links[project.id]) {

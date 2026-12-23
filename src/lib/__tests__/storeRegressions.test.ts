@@ -62,7 +62,12 @@ interface StoreBundleHarness {
   }
   startSync: (range?: readonly [number, number]) => Promise<boolean>
   installJobWatcher: () => () => void
-  downloadSong: (projectId: string, link: string) => Promise<boolean>
+  downloadSong: (
+    projectId: string,
+    link: string,
+    opts?: { offerSetup?: boolean },
+  ) => Promise<boolean>
+  syncWhenReady: () => Promise<void>
   usePendingLinks: {
     getState: () => {
       links: Record<string, string>
@@ -138,7 +143,7 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       import { useProjectStore } from '@/store/projectStore'
       import { useUiStore } from '@/store/uiStore'
       import { useEditorStore } from '@/store/editorStore'
-      import { downloadSong, installJobWatcher, startSync } from '@/lib/syncController'
+      import { downloadSong, installJobWatcher, startSync, syncWhenReady } from '@/lib/syncController'
       import { usePendingLinks } from '@/lib/pendingLinks'
       import { soundEngine } from '@/engine/audio/soundEngine'
       import { clearAppLogs, getAppLogs } from '@/lib/logger'
@@ -151,6 +156,7 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         installJobWatcher,
         startSync,
         downloadSong,
+        syncWhenReady,
         usePendingLinks,
         soundEngine,
         clearAppLogs,
@@ -402,7 +408,7 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       })
       editor().loadDoc(doc, true)
       editor().setLocked(false)
-      stores.useUiStore.setState({ syncQuality: 'balanced', engineSetupOpen: false })
+      stores.useUiStore.setState({ syncQuality: 'balanced', engineSetupOpen: false, syncWhenReadyId: null })
       stopWatcher = stores.installJobWatcher()
     })
 
@@ -498,6 +504,46 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(ran('download_media_url')[0].args.url, link)
       assert.deepEqual(waiting(), {})
       stores.useJobsStore.setState({ jobs: {} })
+    })
+
+    it('Sync now waits for the setup and the song, then starts by itself once', async () => {
+      const ui = () => stores.useUiStore.getState() as unknown as Record<string, unknown>
+      const engine = (state: string) => ({ state, device: 'auto', model: null, vram_mb: null, ffmpeg_path: null })
+      stores.useProjectStore.setState({ activeProject: { ...project, media: null } })
+      responses.download_media_url = () => job('download', 'running')
+      responses.get_engine_status = () => engine('idle')
+      stores.useJobsStore.setState({ engineStatus: engine('unconfigured'), jobs: {} })
+
+      // Creating a project from a link must not open the AI setup by itself.
+      await stores.downloadSong(project.id, 'https://example.com/song', { offerSetup: false })
+      assert.equal(ui().engineSetupOpen, false)
+
+      await stores.syncWhenReady()
+      assert.equal(ui().engineSetupOpen, true)
+      assert.equal(ran('run_auto_sync').length, 0)
+
+      stores.useJobsStore.getState().upsertJob(job('setup', 'running'))
+      stores.useJobsStore.getState().upsertJob(job('setup', 'done'))
+      await settle()
+      assert.equal(ran('download_media_url').length, 1)
+      assert.equal(ran('run_auto_sync').length, 0)
+
+      stores.useJobsStore.getState().upsertJob(job('download', 'done'))
+      await settle()
+      assert.equal(ran('run_auto_sync').length, 1)
+      assert.equal(ui().syncWhenReadyId, null)
+    })
+
+    it('does not sync by itself after Not now, or after leaving the project', async () => {
+      stores.useProjectStore.setState({ activeProject: { ...project, media: null } })
+      stores.useJobsStore.setState({ jobs: { 'job-download': job('download', 'running') } })
+      stores.useJobsStore.getState().upsertJob(job('download', 'done'))
+      await settle()
+      assert.equal(ran('run_auto_sync').length, 0)
+
+      stores.useUiStore.setState({ syncWhenReadyId: project.id })
+      stores.useProjectStore.setState({ activeProject: null })
+      assert.equal((stores.useUiStore.getState() as unknown as Record<string, unknown>).syncWhenReadyId, null)
     })
 
     it('forgets a waiting link when the user chooses a file instead', () => {

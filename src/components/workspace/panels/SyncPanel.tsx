@@ -152,6 +152,9 @@ export function SyncPanel() {
   const setAddLyricsOpen = useUiStore((s) => s.setAddLyricsOpen)
   const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
 
+  const syncWhenReadyId = useUiStore((s) => s.syncWhenReadyId)
+  const setSyncWhenReadyId = useUiStore((s) => s.setSyncWhenReadyId)
+
   const [starting, setStarting] = useState(false)
 
   if (!project) {
@@ -253,6 +256,18 @@ export function SyncPanel() {
 
         <div className="flex flex-col gap-1.5 pt-1">
           {action}
+          {syncWhenReadyId === project.id && !job && (
+            <p className="text-[10px] leading-relaxed text-foreground">
+              Syncing starts by itself when everything is ready.{' '}
+              <button
+                type="button"
+                className="text-playhead underline-offset-2 hover:underline"
+                onClick={() => setSyncWhenReadyId(null)}
+              >
+                Don't start it
+              </button>
+            </p>
+          )}
           {hint && <p className="text-[10px] leading-relaxed text-muted-foreground">{hint}</p>}
         </div>
       </div>

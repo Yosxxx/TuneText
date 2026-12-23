@@ -40,6 +40,7 @@ export function isModalDialogOpen(): boolean {
     ui.addLyricsOpen ||
     ui.resyncOpen ||
     ui.engineSetupOpen ||
+    ui.syncPromptOpen ||
     ui.pendingExport !== null ||
     (typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]')))
   )

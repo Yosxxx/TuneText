@@ -61,6 +61,7 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - Saving keeps unplaced words as they are. Only export may estimate their times, in the file only, after asking.
 - During a sync the lyrics are locked: every edit path in `editorStore` refuses, and saves are skipped. Playback still works. The result goes in through `replaceDoc`, so Undo restores the old timing.
 - Link downloads need the AI setup. A link added before that waits in `src/lib/pendingLinks.ts`, survives a restart, and starts when the setup is done.
+- After a project is created, only the skippable "Sync the lyrics right away?" window may open, never the AI setup. **Sync now** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.
 - A finished download must not replace lyrics the user edited meanwhile.
 - AI installs only into `%LOCALAPPDATA%\TuneText\engine`, only when the user clicks "Set up AI". It is a multi-gigabyte download: never start it yourself.
 - Old projects still open. Their styling settings are ignored.

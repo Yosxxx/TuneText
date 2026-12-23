@@ -84,6 +84,9 @@ export interface UiStoreState {
   /** Export waiting for the user to decide what to do about words without a time. */
   pendingExport: ExportFormat | null
   engineSetupOpen: boolean
+  syncPromptOpen: boolean
+  /** Project whose lyrics sync by themselves once the song, the words and AI are ready. */
+  syncWhenReadyId: string | null
   contextMenu: StudioContextMenuState | null
 
   setView: (view: StudioView) => void
@@ -107,6 +110,8 @@ export interface UiStoreState {
   setResyncOpen: (open: boolean) => void
   setPendingExport: (format: ExportFormat | null) => void
   setEngineSetupOpen: (open: boolean) => void
+  setSyncPromptOpen: (open: boolean) => void
+  setSyncWhenReadyId: (projectId: string | null) => void
   openContextMenu: (menu: StudioContextMenuState) => void
   closeContextMenu: () => void
 }
@@ -134,6 +139,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
   resyncRange: null,
   pendingExport: null,
   engineSetupOpen: false,
+  syncPromptOpen: false,
+  syncWhenReadyId: null,
   contextMenu: null,
 
   setView: (view) => {
@@ -241,6 +248,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'setPendingExport', { format: pendingExport })
     set({ pendingExport })
   },
+  setSyncPromptOpen: (syncPromptOpen) => {
+    logAction('ui.action', 'setSyncPromptOpen', { open: syncPromptOpen })
+    set({ syncPromptOpen })
+  },
+  setSyncWhenReadyId: (syncWhenReadyId) => set({ syncWhenReadyId }),
   setEngineSetupOpen: (engineSetupOpen) => {
     logAction('ui.action', 'setEngineSetupOpen', { open: engineSetupOpen })
     set({ engineSetupOpen })

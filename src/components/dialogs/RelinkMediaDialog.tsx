@@ -14,6 +14,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { isTauriRuntime } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { continueWaitingSync } from '@/lib/syncController'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 
@@ -72,6 +73,7 @@ export function RelinkMediaDialog() {
     setSubmitting(true)
     try {
       await relinkMedia(trimmed)
+      void continueWaitingSync({ ask: true })
     } finally {
       setSubmitting(false)
     }
