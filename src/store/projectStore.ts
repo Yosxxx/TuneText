@@ -29,6 +29,9 @@ export interface ProjectStoreState {
   activeBundle: ProjectBundle | null
   hasVocals: boolean
   mediaServerPort: number
+  /** Goes up when the song file is replaced, so the preview opens the new file. */
+  mediaVersion: number
+  reloadMedia: () => void
   saveLabel: SaveLabel
   lastSavedAt: number | null
   autosaveMode: AutosaveMode
@@ -271,6 +274,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     activeBundle: null,
     hasVocals: false,
     mediaServerPort: 0,
+    mediaVersion: 1,
+    reloadMedia: () => set((s) => ({ mediaVersion: s.mediaVersion + 1 })),
     saveLabel: 'Saved',
     lastSavedAt: null,
     autosaveMode: 'change',
@@ -594,6 +599,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
             : null,
           hasVocals: false,
         }))
+        get().reloadMedia()
         useUiStore.getState().setRelinkMediaOpen(false)
         logAction('project', 'relinkMedia:ok', { projectId: activeProject.id })
         void get().refreshProjects()
@@ -705,6 +711,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           activeBundle: { ...bundle, project, doc: useEditorStore.getState().doc },
           hasVocals: bundle.has_vocals,
         })
+        if (kind === 'download') get().reloadMedia()
         loadBundleAudio(bundle, get().mediaServerPort)
         return true
       } catch (err) {

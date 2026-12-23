@@ -32,12 +32,14 @@ export function selectDownloadJob(
     }
   }
 
-  // Otherwise pick the most recent non-dismissed 'done' or 'error' download job
-  for (let i = downloadJobs.length - 1; i >= 0; i--) {
-    const job = downloadJobs[i]
-    if ((job.status === 'done' || job.status === 'error') && !dismissedIds.has(job.id)) {
-      return job
-    }
+  // Only the newest one counts: an old failure must not come back after a later download worked.
+  const newest = downloadJobs.at(-1)
+  if (
+    newest &&
+    (newest.status === 'done' || newest.status === 'error') &&
+    !dismissedIds.has(newest.id)
+  ) {
+    return newest
   }
 
   return findRunningSetup(jobs)

@@ -472,6 +472,19 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(editor().doc?.lines[0].text, 'edited')
     })
 
+    it('opens the new song file after a download, but not after AI timing', async () => {
+      const version = () => (stores.useProjectStore.getState() as unknown as { mediaVersion: number }).mediaVersion
+      const before = version()
+      stores.useJobsStore.getState().upsertJob(job('download', 'running'))
+      stores.useJobsStore.getState().upsertJob(job('download', 'done'))
+      await settle()
+      assert.equal(version(), before + 1)
+      stores.useJobsStore.getState().upsertJob(job('sync', 'running'))
+      stores.useJobsStore.getState().upsertJob(job('sync', 'done'))
+      await settle()
+      assert.equal(version(), before + 1)
+    })
+
     it('keeps edits made while a song downloads', async () => {
       stores.useJobsStore.getState().upsertJob(job('download', 'running'))
       assert.equal(editor().locked, false)

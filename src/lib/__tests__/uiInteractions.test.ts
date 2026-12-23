@@ -563,6 +563,9 @@ describe('UI component interaction and regression checks (real React SSR via esb
     // Multi-job selection prefers running download job and respects dismissedIds
     assert.equal(selectDownloadJob({ 'dl-0': doneJob, 'dl-1': runningJob }, new Set())?.id, 'dl-1')
     assert.equal(selectDownloadJob({ 'dl-0': doneJob }, new Set(['dl-0'])), null)
+    // An old failure stays away once a later download worked and its card closed.
+    const failedJob = { ...doneJob, id: 'dl-old', status: 'error' }
+    assert.equal(selectDownloadJob({ 'dl-old': failedJob, 'dl-0': doneJob }, new Set(['dl-0'])), null)
 
     ui.useJobsStore.setState({ jobs: { 'dl-1': runningJob } })
 

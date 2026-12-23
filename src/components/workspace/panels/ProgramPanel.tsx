@@ -28,7 +28,7 @@ import {
 import { soundEngine, soundEngineActiveForStem } from '@/engine/audio/soundEngine'
 import { fmtTimeMs } from '@/lib/format'
 import type { TimingIssue } from '@/lib/issues'
-import { logAction } from '@/lib/logger'
+import { logAction, logError } from '@/lib/logger'
 import { isWordActive } from '@/lib/lyricSync'
 import { isTauriRuntime, mediaUrl } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
@@ -137,6 +137,7 @@ export function ProgramPanel() {
   const activeProject = useProjectStore((s) => s.activeProject)
   const activeBundle = useProjectStore((s) => s.activeBundle)
   const mediaServerPort = useProjectStore((s) => s.mediaServerPort)
+  const mediaVersion = useProjectStore((s) => s.mediaVersion)
 
   const doc = useEditorStore((s) => s.doc)
   const issues = useEditorStore((s) => s.issues)
@@ -187,7 +188,7 @@ export function ProgramPanel() {
 
   // Always point HTML <video>/<audio> to the primary 'media' endpoint; Web Audio handles stem mixing.
   const mediaSrc =
-    hasRealMediaStream && project ? mediaUrl(port, project.id, 'media') : null
+    hasRealMediaStream && project ? `${mediaUrl(port, project.id, 'media')}?v=${mediaVersion}` : null
   const coverSrc =
     hasRealMediaStream && project && !isVideo ? mediaUrl(port, project.id, 'cover') : null
 
@@ -441,6 +442,31 @@ export function ProgramPanel() {
     return soundEngine.subscribeReady(syncAudioHandoff)
   }, [stemMode, playbackRate, hasRealMediaStream, mediaSrc])
 
+  /** A newly opened file starts at 0: go to where the song is, and play if it is playing. */
+  const handleMediaLoaded = () => {
+    const el = mediaRef.current
+    const pb = usePlaybackStore.getState()
+    if (!el) return
+    if (Math.abs(el.currentTime * 1000 - pb.getClockMs()) > 60) {
+      el.currentTime = pb.getClockMs() / 1000
+    }
+    if (pb.isPlaying && el.paused) el.play().catch(() => {})
+  }
+
+  // After a read error the picture stays frozen until the file is opened again.
+  const lastReloadRef = useRef(-Infinity)
+  const handleMediaError = () => {
+    const now = performance.now()
+    logError('program', 'media:error', mediaRef.current?.error?.message ?? 'Unknown media error')
+    if (now - lastReloadRef.current < 5000) {
+      // Opening it again did not help. Without separate sound there is nothing left to play.
+      if (!soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) setIsPlaying(false)
+      return
+    }
+    lastReloadRef.current = now
+    useProjectStore.getState().reloadMedia()
+  }
+
   // Perform ONE explicit seek when seekNonce increments
   useEffect(() => {
     const pb = usePlaybackStore.getState()
@@ -481,8 +507,10 @@ export function ProgramPanel() {
       if (Math.abs(el.currentTime * 1000 - startMs) > 60) {
         el.currentTime = startMs / 1000
       }
-      el.play().catch(() => {
-        if (!soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) {
+      el.play().catch((err: unknown) => {
+        // A broken or replaced file is opened again by handleMediaError, which then goes on playing.
+        const blocked = err instanceof DOMException && err.name === 'NotAllowedError'
+        if (blocked && !soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) {
           usePlaybackStore.getState().setIsPlaying(false)
         }
       })
@@ -745,6 +773,8 @@ export function ProgramPanel() {
               }}
               src={mediaSrc}
               muted={initialMuted}
+              onLoadedMetadata={handleMediaLoaded}
+              onError={handleMediaError}
               onEnded={() => {
                 if (!soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) {
                   setIsPlaying(false)
@@ -765,6 +795,8 @@ export function ProgramPanel() {
                   }}
                   src={mediaSrc}
                   muted={initialMuted}
+                  onLoadedMetadata={handleMediaLoaded}
+                  onError={handleMediaError}
                   onEnded={() => {
                     if (!soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) {
                       setIsPlaying(false)
