@@ -33,6 +33,9 @@ pub struct Line {
     pub end_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// `previous` or `next`: this background part was written on that main line.
+    #[serde(rename = "_shares_line", default, skip_serializing_if = "Option::is_none")]
+    pub shares_line: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<Word>>,
 }
@@ -153,6 +156,7 @@ pub fn dump_yaml(doc: &LyricsDoc) -> Result<String, String> {
 pub fn export_yaml(doc: &LyricsDoc) -> Result<String, String> {
     let mut out = doc.clone();
     for line in &mut out.lines {
+        line.shares_line = None;
         if let Some(words) = &mut line.words {
             for i in 0..words.len() {
                 let natural = natural_word_end(words, i, line.end_ms);
@@ -380,6 +384,7 @@ pub fn doc_from_timed(pairs: &[(u64, String)], meta: &SongMeta, duration_ms: u64
             start_ms: *start,
             end_ms: effective_end.max(start.saturating_add(200)),
             role: None,
+            shares_line: None,
             words,
         });
     }
@@ -453,6 +458,7 @@ mod tests {
                     start_ms: 1000,
                     end_ms: 3500,
                     role: None,
+                    shares_line: None,
                     words: Some(vec![
                         Word {
                             text: "Hello ".to_string(),
@@ -473,6 +479,7 @@ mod tests {
                     start_ms: 3000,
                     end_ms: 4200,
                     role: Some("bg".to_string()),
+                    shares_line: None,
                     words: Some(vec![
                         Word {
                             text: "(yeah ".to_string(),
@@ -493,10 +500,21 @@ mod tests {
                     start_ms: 8000,
                     end_ms: 10000,
                     role: None,
+                    shares_line: None,
                     words: None,
                 },
             ],
         }
+    }
+
+    #[test]
+    fn shared_line_marker_is_saved_but_never_exported() {
+        let mut doc = sample_doc();
+        doc.lines[1].shares_line = Some("previous".to_string());
+        let saved = dump_yaml(&doc).unwrap();
+        assert!(saved.contains("_shares_line: previous"));
+        assert_eq!(parse_yaml(&saved).unwrap().lines[1].shares_line.as_deref(), Some("previous"));
+        assert!(!export_yaml(&doc).unwrap().contains("_shares_line"));
     }
 
     #[test]

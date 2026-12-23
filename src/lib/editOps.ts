@@ -32,6 +32,9 @@ function cloneLine(line: Line): Line {
   if (line.role != null) {
     out.role = line.role
   }
+  if (line._shares_line != null) {
+    out._shares_line = line._shares_line
+  }
   if (line.words != null) {
     out.words = line.words.map(cloneWord)
   }
@@ -1051,6 +1054,7 @@ export function setLineRole(
     nextDoc.lines[lineIdx].role = 'bg'
   } else {
     delete nextDoc.lines[lineIdx].role
+    delete nextDoc.lines[lineIdx]._shares_line
   }
   return nextDoc
 }

@@ -1,3 +1,4 @@
+import { separateAddedLyrics } from '@/lib/backgroundVocals'
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import type { ImportLyricsKind, Line, LyricsDoc } from '@/types/lyrics'
@@ -631,7 +632,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           return { text: lineText, start_ms, end_ms, words }
         })
         const baseDoc = useEditorStore.getState().doc ?? createEmptyDocForProject(activeProject)
-        const nextDoc: LyricsDoc = { ...baseDoc, lines }
+        const nextDoc: LyricsDoc = separateAddedLyrics({ ...baseDoc, lines })
         useEditorStore.getState().replaceDoc(nextDoc, 'Add lyrics')
         set((s) => ({
           activeBundle: s.activeBundle ? { ...s.activeBundle, doc: nextDoc } : null,
@@ -655,7 +656,14 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }
         const bundle = await tauriApi.importLyricsText(activeProject.id, kind, text)
         if (get().activeProject?.id !== activeProject.id) return false
-        adoptLyrics(bundle, 'Add lyrics')
+        const doc = bundle.doc ? separateAddedLyrics(bundle.doc) : bundle.doc
+        adoptLyrics({ ...bundle, doc }, 'Add lyrics')
+        if (doc !== bundle.doc) {
+          // The file on disk still has the background words mixed into the main lines.
+          useEditorStore.setState({ dirty: true })
+          set({ saveLabel: 'Unsaved' })
+          await get().saveActiveProject('before-action')
+        }
         logAction('project', 'importLyricsText:ok', {
           projectId: activeProject.id,
           kind,

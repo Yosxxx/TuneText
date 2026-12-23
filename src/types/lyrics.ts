@@ -12,6 +12,8 @@ export interface Line {
   start_ms: number
   end_ms: number
   role?: LineRole | null
+  /** Background part written on the same line as the main line before or after it. */
+  _shares_line?: 'previous' | 'next' | null
   words?: Word[]
 }
 

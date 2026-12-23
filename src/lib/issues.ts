@@ -60,6 +60,7 @@ function cloneDoc(doc: LyricsDoc): LyricsDoc {
       start_ms: Math.max(0, Math.round(line.start_ms)),
       end_ms: Math.max(0, Math.round(line.end_ms)),
       ...(line.role != null ? { role: line.role } : {}),
+      ...(line._shares_line != null ? { _shares_line: line._shares_line } : {}),
       ...(line.words != null
         ? {
             words: line.words.map((w) => {

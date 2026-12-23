@@ -481,5 +481,31 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       editor().undo()
       assert.equal(editor().doc?.lines[0].text, 'mine')
     })
+
+    it('separates bracketed background vocals from added lyrics, and saves them that way', async () => {
+      // Pasted text comes back from the backend without word times.
+      const pasted = makeDoc('one two three (four five)')
+      delete pasted.lines[0].words
+      responses.import_lyrics_text = () => ({
+        project,
+        doc: pasted,
+        has_vocals: false,
+        media_server_port: 41234,
+      })
+      const savesBefore = ran('save_project').length
+      const { importLyricsText } = stores.useProjectStore.getState()
+      assert.equal(await importLyricsText('txt', 'one two three (four five)'), true)
+      const lines = editor().doc!.lines as Array<{ text: string; role?: string }>
+      assert.deepEqual(
+        lines.map((l) => [l.role, l.text]),
+        [
+          [undefined, 'one two three'],
+          ['bg', '(four five)'],
+        ],
+      )
+      assert.equal(ran('save_project').length, savesBefore + 1)
+      assert.match(JSON.stringify(ran('save_project').at(-1)!.args), /"role":"bg"/)
+      assert.equal(editor().dirty, false)
+    })
   })
 })

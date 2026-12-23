@@ -6,7 +6,7 @@ The files TuneText exports, and the exact rules for the files it can open. Peopl
 
 | File | Contents |
 | --- | --- |
-| `.yaml` | Every line and every word, each with `start_ms` and `end_ms` |
+| `.yaml` | Every line and every word, each with `start_ms` and `end_ms`. Background vocals are their own lines with `role: bg` |
 | `.md` | Song title, then each line with its start and end time |
 | `.txt` | Only the words, one line per row |
 
@@ -47,12 +47,21 @@ An exported `.yaml` file can be opened again. The rest of this page covers the f
 
 | Format | Extensions | Internal kind | Line Timing | Word Timing | Background Track (`role: "bg"`) |
 | --- | --- | --- | --- | --- | --- |
-| **Plain Text** | `.txt` | `txt` | Auto-spaced placeholder | No | No |
-| **Standard LRC** | `.lrc` | `lrc` | `[mm:ss.xx]` | No | No |
-| **Enhanced LRC (eLRC)** | `.elrc`, `.lrc` | `lrc` | `[mm:ss.xx]` | `<mm:ss.xx>` | No |
-| **LyricsFile YAML** | `.lyricsfile.yaml`, `.yaml`, `.yml` | `yaml` | `start_ms`, `end_ms` (integer ms) | `words[]` (`start_ms`, optional `end_ms`, `_parked`) | **Yes** (`role: "bg"`) |
+| **Plain Text** | `.txt` | `txt` | Auto-spaced placeholder | No | By brackets |
+| **Standard LRC** | `.lrc` | `lrc` | `[mm:ss.xx]` | No | By brackets |
+| **Enhanced LRC (eLRC)** | `.elrc`, `.lrc` | `lrc` | `[mm:ss.xx]` | `<mm:ss.xx>` | By brackets |
+| **LyricsFile YAML** | `.lyricsfile.yaml`, `.yaml`, `.yml` | `yaml` | `start_ms`, `end_ms` (integer ms) | `words[]` (`start_ms`, optional `end_ms`, `_parked`) | `role: "bg"`, or by brackets |
 
-> **Important:** Only **LyricsFile YAML** supports `role: "bg"` (background vocals) and `_parked` (unplaced words, which have no time yet). LRC/eLRC and Plain Text always import with `role: null` (lead track).
+> **Important:** Only **LyricsFile YAML** supports `role: "bg"` (background vocals) and `_parked` (unplaced words, which have no time yet). In LRC/eLRC and Plain Text, background vocals are recognised by their brackets instead.
+
+### Brackets become background vocals
+
+After any file or pasted text is read, words in `( )` are separated (`src/lib/backgroundVocals.ts`):
+
+- A line that is only brackets gets `role: bg`.
+- Brackets at the start or end of a line become their own `role: bg` line. Word times are kept. Without word times, the split point is estimated from the length of the text.
+- Brackets in the middle of a line, unclosed brackets and repeat marks such as `(x2)` are left alone.
+- A file that already has any `role: bg` line is trusted and not changed.
 
 ---
 

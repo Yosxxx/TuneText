@@ -829,6 +829,7 @@ mod tests {
                 start_ms: 1000,
                 end_ms: 2000,
                 role: None,
+                shares_line: None,
                 words: Some(vec![Word {
                     text: "Version ".to_string(),
                     start_ms: 1000,

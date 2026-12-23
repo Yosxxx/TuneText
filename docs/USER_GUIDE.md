@@ -38,7 +38,22 @@ Three tools do everything on the timeline:
 - **Timing problems** are shown at the bottom and in the Lyrics panel. Press **N** to go to the next one. The **Edit** panel suggests a fix.
 - **Only a few lines are wrong?** Click the first, hold **Shift** and click the last, then choose **Sync these lines again**.
 - **A pause between two words:** select the first word and choose **Add pause** in the Edit panel.
-- **Background vocals:** select the line and choose **Background vocal** in the Edit panel. It may then overlap the main vocal.
+- **Background vocals:** put them in brackets when you add lyrics. See below.
+
+### Background vocals
+
+TuneText reads words in brackets as background vocals when you add lyrics:
+
+| You add | You get |
+| --- | --- |
+| `word word word (word word)` | A main line, and a background line `(word word)` |
+| `(word word word)` | A background line |
+
+Each part has its own times, so they can overlap.
+
+- **Lyrics you added before:** choose **Edit > Separate background vocals**. Undo brings the old lines back.
+- **One line is wrong:** select it and choose **Main vocal** or **Background vocal** in the Edit panel.
+- **Brackets in the middle**, like `word (word) word`, stay in the main line. So do repeat marks like `(x2)`.
 
 ### Time words by hand
 
@@ -56,7 +71,7 @@ If you export while words are unplaced, TuneText asks first. You can go to them,
 
 | File | What you get |
 | --- | --- |
-| **.yaml** | Every line and every word with its start and end. Use this one for other programs |
+| **.yaml** | Every line and every word with its start and end. Background vocals are separate lines, marked `role: bg` |
 | **.md** | The song title, then each line with its start and end. Easy to read |
 | **.txt** | Only the words |
 

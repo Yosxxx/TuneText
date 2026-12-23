@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Save,
   Sparkles,
+  MicVocal,
   Undo2,
   X,
   ZoomIn,
@@ -41,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { AI_STATUS_LABEL, getAiStatus } from '@/lib/aiStatus'
+import { separateBackgroundVocals } from '@/lib/backgroundVocals'
 import { EXPORT_ITEMS, requestExport } from '@/lib/exportLyrics'
 import { isTauriRuntime } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
@@ -128,6 +130,18 @@ export function Titlebar() {
       await saveActiveProject('switch')
     }
     closeProject()
+  }
+
+  const handleSeparateBackground = () => {
+    const editor = useEditorStore.getState()
+    const before = editor.doc
+    editor.mutateDoc(separateBackgroundVocals, { label: 'Separate background vocals' })
+    if (editor.locked) return
+    if (useEditorStore.getState().doc === before) {
+      toast.info('No words in brackets to separate.')
+    } else {
+      toast.success('Words in brackets are now background vocals.')
+    }
   }
 
   const exportItems = EXPORT_ITEMS.map((item) => (
@@ -275,6 +289,10 @@ export function Titlebar() {
                 <AlertTriangle />
                 Previous timing problem
                 <DropdownMenuShortcut>Shift+N</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!activeBundle} onClick={handleSeparateBackground}>
+                <MicVocal />
+                Separate background vocals
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuCheckboxItem checked={snap} onCheckedChange={toggleSnap}>

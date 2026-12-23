@@ -9,7 +9,7 @@ import { useUiStore } from '@/store/uiStore'
 import type { ExportFormat } from '@/types/lyrics'
 
 export const EXPORT_ITEMS: ReadonlyArray<{ format: ExportFormat; label: string; hint: string }> = [
-  { format: 'yaml', label: 'Timed lyrics (.yaml)', hint: 'Start and end of every line and word' },
+  { format: 'yaml', label: 'Timed lyrics (.yaml)', hint: 'All times, background vocals marked' },
   { format: 'md', label: 'Readable lyrics (.md)', hint: 'Each line with its start and end' },
   { format: 'txt', label: 'Words only (.txt)', hint: 'No times' },
 ]

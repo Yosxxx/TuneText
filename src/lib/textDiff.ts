@@ -41,6 +41,9 @@ export function retimeLineFromText(line: Line, newText: string): Line {
   if (line.role != null) {
     baseLine.role = line.role
   }
+  if (line._shares_line != null) {
+    baseLine._shares_line = line._shares_line
+  }
 
   if (newTokens.length === 0) {
     baseLine.words = []

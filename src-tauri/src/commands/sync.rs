@@ -98,6 +98,7 @@ fn merge_aligned_lines(
             }
         }
         new_ln.role = merged[*orig_idx].role.clone();
+        new_ln.shares_line = merged[*orig_idx].shares_line.clone();
         merged[*orig_idx] = new_ln;
     }
     Ok(merged)
@@ -158,6 +159,7 @@ fn parse_aligned_lines(data: &serde_json::Value) -> Result<Vec<Line>, String> {
             start_ms: l.start_ms,
             end_ms: l.end_ms,
             role: None,
+            shares_line: None,
             words: if l.words.is_empty() {
                 None
             } else {
@@ -1077,6 +1079,7 @@ mod tests {
             start_ms,
             end_ms,
             role: role.map(|r| r.to_string()),
+            shares_line: None,
             words: None,
         }
     }
@@ -1087,6 +1090,7 @@ mod tests {
             start_ms,
             end_ms,
             role: None,
+            shares_line: None,
             words: Some(vec![Word {
                 text: text.to_string(),
                 start_ms,
