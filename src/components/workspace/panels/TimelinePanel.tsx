@@ -70,7 +70,7 @@ export function TimelinePanel() {
   }> = [
     { key: 'ruler', label: 'Time', dotClass: 'bg-playhead' },
     { key: 'audio', label: 'Song', dotClass: 'bg-wave-audio' },
-    { key: 'vocals', label: 'Vocals', sub: hasVocals ? undefined : 'After sync', dotClass: 'bg-wave-vocals' },
+    { key: 'vocals', label: 'Vocals', sub: hasVocals ? undefined : 'After AI', dotClass: 'bg-wave-vocals' },
     { key: 'lines', label: 'Lines', dotClass: 'bg-track-lead' },
     { key: 'words', label: 'Words', dotClass: 'bg-track-word' },
     { key: 'parked', label: 'Unplaced', dotClass: 'bg-track-parked' },

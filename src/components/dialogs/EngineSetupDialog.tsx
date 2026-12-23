@@ -66,7 +66,7 @@ export function EngineSetupDialog({ open: openProp, onOpenChange }: EngineSetupD
               ? 'You can close this window and keep working. We tell you when it is done.'
               : status === 'setup'
                 ? 'AI times your lyrics and downloads songs from links. It runs on this computer, so your songs stay with you. You set it up once.'
-                : 'You can sync lyrics now.'}
+                : 'AI can time your lyrics now.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -91,13 +91,13 @@ export function EngineSetupDialog({ open: openProp, onOpenChange }: EngineSetupD
           </div>
         ) : status === 'setup' ? (
           <p className="rounded-md border border-border bg-surface-recessed p-3 text-[11px] leading-relaxed text-muted-foreground">
-            This downloads several gigabytes, so use a good connection. The first sync at each
+            This downloads several gigabytes, so use a good connection. The first use of each
             quality downloads a little more.
           </p>
         ) : (
           <p className="flex items-center gap-2 rounded-md border border-border bg-surface-recessed p-3 text-[11px] text-muted-foreground">
             <CheckCircle2 className="size-3.5 shrink-0 text-track-word" />
-            If syncing stops working, run the setup again.
+            If AI stops working, run the setup again.
           </p>
         )}
 

@@ -54,11 +54,10 @@ interface BundledUiHarness {
     jobs: Record<string, unknown>,
     dismissedIds: ReadonlySet<string>,
   ) => { id: string; status: string; progress: number } | null
-  SyncPanel: ReactTypes.ComponentType<Record<string, unknown>>
+  StepsPanel: ReactTypes.ComponentType<Record<string, unknown>>
   EngineSetupDialog: ReactTypes.ComponentType<Record<string, unknown>>
   AddLyricsBody: ReactTypes.ComponentType<Record<string, unknown>>
   SyncBanner: ReactTypes.ComponentType<Record<string, unknown>>
-  SyncPromptDialog: ReactTypes.ComponentType<Record<string, unknown>>
   ProgramPanel: ReactTypes.ComponentType<Record<string, unknown>>
   useProjectStore: {
     setState: (partial: Record<string, unknown>) => void
@@ -200,11 +199,10 @@ describe('UI component interaction and regression checks (real React SSR via esb
         DownloadProgressWidget,
         selectDownloadJob,
       } from '@/components/shell/DownloadProgressWidget'
-      import { SyncPanel } from '@/components/workspace/panels/SyncPanel'
+      import { StepsPanel } from '@/components/workspace/panels/StepsPanel'
       import { EngineSetupDialog } from '@/components/dialogs/EngineSetupDialog'
       import { AddLyricsBody } from '@/components/dialogs/AddLyricsDialog'
       import { SyncBanner } from '@/components/shell/SyncBanner'
-      import { SyncPromptDialog } from '@/components/dialogs/SyncPromptDialog'
       import { ProgramPanel } from '@/components/workspace/panels/ProgramPanel'
       import { useProjectStore } from '@/store/projectStore'
       import { useEditorStore } from '@/store/editorStore'
@@ -228,11 +226,10 @@ describe('UI component interaction and regression checks (real React SSR via esb
         ToolStrip,
         DownloadProgressWidget,
         selectDownloadJob,
-        SyncPanel,
+        StepsPanel,
         EngineSetupDialog,
         AddLyricsBody,
         SyncBanner,
-        SyncPromptDialog,
         ProgramPanel,
         useProjectStore,
         useEditorStore,
@@ -586,32 +583,42 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.match(setupHtml, /60%/)
   })
 
-  it('SyncPanel shows song details, plain quality choices and one main button', () => {
-    const { React, renderToStaticMarkup, SyncPanel } = ui
-    const render = () => renderToStaticMarkup(React.createElement(SyncPanel))
+  it('StepsPanel asks one thing at a time: lyrics, who times them, then export', () => {
+    const { React, renderToStaticMarkup, StepsPanel } = ui
+    const render = () => renderToStaticMarkup(React.createElement(StepsPanel))
     const bundle = makeMockBundle()
-    ui.useProjectStore.setState({ activeBundle: bundle, activeProject: bundle.project })
+    const project = { ...bundle.project, synced: false }
+    ui.useProjectStore.setState({ activeBundle: { ...bundle, project }, activeProject: project })
 
-    assert.match(render(), /Add lyrics</)
-    assert.match(render(), /disabled=""[^>]*>(?:(?!<\/button>).)*Sync with AI</)
+    const lyrics = render()
+    for (const text of ['Song added', 'Add the lyrics', 'Find them online', 'Paste or type them', 'Open a file']) {
+      assert.match(lyrics, new RegExp(`>${text}<`))
+    }
+    assert.doesNotMatch(lyrics, /Let AI do it|>Title<|disabled=""/)
 
     ui.useEditorStore.getState().loadDoc(bundle.doc, true)
-    const html = render()
-    for (const label of ['Title', 'Artist', 'Album', 'Language', 'AI quality', 'Fast', 'Balanced', 'Best']) {
-      assert.match(html, new RegExp(`>${label}<`))
+    const timing = render()
+    for (const text of ['Lyrics added, 2 lines', 'Who times the lyrics\\?', 'Let AI do it', 'Do it myself']) {
+      assert.match(timing, new RegExp(`>${text}<`))
     }
-    assert.match(html, /aria-pressed="true"[^>]*>Balanced</)
-    assert.match(html, /Sync with AI</)
-    assert.match(html, /Time by hand</)
-    assert.doesNotMatch(
-      readableText(html),
-      /whisper|large-v3|turbo|CUDA|VRAM|stem|LRCLIB|Karaoke|Font/i,
-    )
+    assert.match(timing, /Sung in English\. Quality: Balanced\./)
+    assert.doesNotMatch(timing, /Find them online|Play it and check/)
+    assert.doesNotMatch(readableText(timing), /whisper|large-v3|turbo|CUDA|VRAM|stem|\bsync/i)
+
+    ui.useUiStore.setState({ handTimingId: project.id })
+    assert.match(render(), /Press T each time a word starts/)
+    ui.useUiStore.setState({ handTimingId: null })
+
+    ui.useProjectStore.setState({ activeProject: bundle.project })
+    const finished = render()
+    assert.match(finished, /Lyrics timed/)
+    assert.match(finished, /Play it and check/)
+    assert.match(finished, /Export/)
   })
 
-  it('SyncPanel offers a link box without a song, then shows the download', () => {
-    const { React, renderToStaticMarkup, SyncPanel } = ui
-    const render = () => renderToStaticMarkup(React.createElement(SyncPanel))
+  it('StepsPanel offers a link box without a song, then shows the download', () => {
+    const { React, renderToStaticMarkup, StepsPanel } = ui
+    const render = () => renderToStaticMarkup(React.createElement(StepsPanel))
     const bundle = makeMockBundle()
     const project = { ...bundle.project, media: null }
     ui.useProjectStore.setState({ activeBundle: { ...bundle, project }, activeProject: project })
@@ -642,7 +649,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
   })
 
   it('shows progress, the lock notice and Cancel while a sync runs', () => {
-    const { React, renderToStaticMarkup, SyncBanner, SyncPanel } = ui
+    const { React, renderToStaticMarkup, SyncBanner, StepsPanel } = ui
     const bundle = makeMockBundle()
     ui.useProjectStore.setState({ activeBundle: bundle, activeProject: bundle.project })
     ui.useEditorStore.getState().loadDoc(bundle.doc, true)
@@ -668,7 +675,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.match(banner, /40%/)
     assert.match(banner, /Lyrics are locked/)
     assert.match(banner, /Cancel/)
-    assert.match(renderToStaticMarkup(React.createElement(SyncPanel)), /Cancel sync/)
+    assert.match(renderToStaticMarkup(React.createElement(StepsPanel)), /AI is timing the lyrics/)
   })
 
   it('AI setup is one button with no technical choices', () => {
@@ -684,24 +691,13 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.doesNotMatch(html, /Python|CUDA|VRAM|torch|whisper|demucs|LyricSyncer|LRCLIB/i)
   })
 
-  it('asks about syncing after a project is created, and can be skipped', () => {
-    const { React, renderToStaticMarkup, SyncPromptDialog } = ui
-    ui.useUiStore.setState({ syncPromptOpen: true })
-    const html = renderToStaticMarkup(React.createElement(SyncPromptDialog))
-    ui.useUiStore.setState({ syncPromptOpen: false })
-    assert.match(html, /Sync the lyrics right away\?/)
-    assert.match(html, /Not now/)
-    assert.match(html, /Sync now/)
-    assert.doesNotMatch(readableText(html), /Set up AI/)
-  })
-
   it('Add Lyrics offers paste, file and online search in one window', () => {
     const { React, renderToStaticMarkup, AddLyricsBody } = ui
     g.__TT_KEEP_MOUNTED_TABS__ = true
     const html = renderToStaticMarkup(React.createElement(AddLyricsBody, { onDone: () => {} }))
-    assert.match(html, />Paste</)
-    assert.match(html, />Open file</)
-    assert.match(html, />Search online</)
+    assert.match(html, />Paste or type</)
+    assert.match(html, />Open a file</)
+    assert.match(html, />Find online</)
     assert.match(html, /<textarea/)
     assert.match(html, /Choose a file/)
   })

@@ -7,6 +7,7 @@ import {
   startHandTiming,
   tapStampWord,
 } from '@/lib/editOps'
+import { finishTimingByHand } from '@/lib/handTiming'
 import { soundEngine } from '@/engine/audio/soundEngine'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
@@ -41,7 +42,6 @@ export function isModalDialogOpen(): boolean {
     ui.addLyricsOpen ||
     ui.resyncOpen ||
     ui.engineSetupOpen ||
-    ui.syncPromptOpen ||
     ui.pendingExport !== null ||
     (typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]')))
   )
@@ -366,6 +366,8 @@ export function installStudioShortcuts(): () => void {
 
     if (nextLineIdx !== null) {
       useEditorStore.getState().selectLine(nextLineIdx, nextWordIdx)
+    } else if (useUiStore.getState().handTimingId) {
+      finishTimingByHand()
     }
   }
 

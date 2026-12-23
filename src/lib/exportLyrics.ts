@@ -24,7 +24,7 @@ export async function requestExport(format: ExportFormat): Promise<void> {
     return
   }
   if (locked) {
-    toast.info('Wait for the sync to finish before you export.')
+    toast.info('Wait until AI is done before you export.')
     return
   }
   // Plain text has no times, so missing ones do not matter.

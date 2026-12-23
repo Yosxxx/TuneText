@@ -4,18 +4,21 @@ TuneText times song lyrics. You give it a song and the words, and it gives you a
 
 ## Make your first timed lyrics
 
-1. **Start a project.** Click **New project** and choose a song or video from your computer, or paste a YouTube link. Link downloads need step 3, so a link you add early waits and then downloads by itself. A progress bar shows at the bottom right. TuneText then asks if you want to sync right away. **Sync now** walks you through the next steps and starts by itself when everything is ready. **Not now** just opens your project.
-2. **Add the lyrics.** Click **Add lyrics**, then paste the words, open a file, or search online.
-3. **Set up AI.** You do this once. Click **Set up AI** and leave it to download. It is several gigabytes.
-4. **Sync.** In the **Sync** panel, pick the language and an AI quality, then click **Sync with AI**. The button turns on once the song and the words are in.
-5. **Check it.** Play the song. The word being sung lights up in the **Preview**. Fix anything that is off.
-6. **Export.** Click **Export** at the top right.
+Click **New project** and choose a song or video from your computer, or paste a YouTube link. The **Steps** panel on the right then takes you through the rest. Finished steps get a tick, and you can click any step to change it.
 
-There are two ways to time the words: **Sync with AI** does it for you, and **Time by hand** lets you do it yourself. See [Time words by hand](#time-words-by-hand). AI doesn't write the lyrics. You add the words first either way.
+1. **Add the song.** Already done if you chose one. A YouTube song shows its progress here.
+2. **Add the lyrics.** Find them online, paste or type them, or open a file. You add the words. AI only times them, it doesn't write them.
+3. **Who times the lyrics?**
+   - **Let AI do it:** it listens to the song and times every word. Check the language first. The first time, AI needs a download of several gigabytes. TuneText asks before it starts.
+   - **Do it myself:** press **Space** to play, then **T** each time a word starts.
+
+Then play the song and check. The word being sung lights up in the **Preview**. Click any word that is off to fix it, and click **Export** when you are happy.
+
+The steps only guide you. You can ignore them and use the other panels in any order. YouTube links also need the AI download, so a link you add before that waits and then downloads by itself.
 
 ### Video quality for links
 
-When you paste a link you can pick a **Video quality**, from **144p** to **Max**. It only changes the picture. The sound is always the best available, so syncing works just as well at 144p. If the video doesn't have the quality you picked, you get the nearest one.
+When you paste a link you can pick a **Video quality**, from **144p** to **Max**. It only changes the picture. The sound is always the best available, so AI times the words just as well at 144p. If the video doesn't have the quality you picked, you get the nearest one.
 
 ## Pick a quality
 
@@ -25,9 +28,9 @@ When you paste a link you can pick a **Video quality**, from **144p** to **Max**
 | **Balanced** | Most songs. This is the normal choice |
 | **Best** | The singing is hard to follow and you can wait longer |
 
-The first sync at each quality downloads a little more.
+The first use of each quality downloads a little more.
 
-While a sync runs, the lyrics are locked so nothing gets overwritten. You can still play the song, and you can cancel at any time. If you don't like the result, press **Ctrl+Z** to get your old timing back.
+While AI works, the lyrics are locked so nothing gets overwritten. You can still play the song, and you can cancel at any time. If you don't like the result, press **Ctrl+Z** to get your old timing back.
 
 ## Fix the timing
 
@@ -40,7 +43,7 @@ Three tools do everything on the timeline:
 | **Split** | C | Cut a line in two |
 
 - **Timing problems** are shown at the bottom and in the Lyrics panel. Press **N** to go to the next one. The **Edit** panel suggests a fix.
-- **Only a few lines are wrong?** Click the first, hold **Shift** and click the last, then choose **Sync these lines again**.
+- **Only a few lines are wrong?** Click the first, hold **Shift** and click the last, then choose **Time these lines again**.
 - **A pause between two words:** select the first word and choose **Add pause** in the Edit panel.
 - **Background vocals:** put them in brackets when you add lyrics. See below.
 
@@ -61,7 +64,7 @@ Each part has its own times, so they can overlap.
 
 ### Time words by hand
 
-Click **Time by hand** in the **Sync** panel, or select any word. Press **Space** to play the song, then **T** each time a word starts. TuneText moves to the next word for you. Hold **T** for as long as the word is sung to set its end too.
+Choose **Do it myself** in the **Steps** panel, or select any word. Press **Space** to play the song, then **T** each time a word starts. TuneText moves to the next word for you. Hold **T** for as long as the word is sung to set its end too.
 
 If your words always land a little late, open **Edit > Fix audio delay** and tap along with the clicks. Bluetooth headphones often need this.
 
@@ -108,9 +111,9 @@ The real file puts each value on its own line, but it means the same. For all th
 ## If something goes wrong
 
 - **"Song file not found".** The song was moved or renamed. Choose **File > Choose song file** and show TuneText where it is.
-- **Sync says AI isn't set up.** Click **AI needs setup** at the top right.
+- **AI isn't set up.** Click **AI needs setup** at the top right.
 - **A YouTube download fails.** YouTube sometimes blocks downloads. Use a song file from your computer instead.
 - **You lost something.** Open **File > Save history** and restore an earlier version.
 - **The panels are a mess.** Choose **Window > Reset layout**.
 
-Your projects are in `Documents\TuneText Projects`. Songs you pick from your computer stay where they are. Syncing runs on your computer, so your songs are not uploaded anywhere.
+Your projects are in `Documents\TuneText Projects`. Songs you pick from your computer stay where they are. AI runs on your computer, so your songs are not uploaded anywhere.

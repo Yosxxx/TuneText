@@ -58,7 +58,7 @@ export const PANEL_META: Record<StudioPanelId, PanelMeta> = {
   },
   sync: {
     id: 'sync',
-    title: 'Sync',
+    title: 'Steps',
     minWidth: 240,
     minHeight: 180,
   },

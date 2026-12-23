@@ -33,7 +33,7 @@ const REASON_LABELS: Record<string, string> = {
   exit: 'Closed the app',
   switch: 'Closed the project',
   import: 'Added lyrics',
-  'before-action': 'Before a sync or import',
+  'before-action': 'Before AI or new lyrics',
 }
 
 export function SaveHistoryDialog() {

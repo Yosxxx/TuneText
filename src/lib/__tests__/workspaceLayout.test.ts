@@ -51,7 +51,7 @@ describe('workspaceLayout', () => {
     }
     assert.deepEqual(
       REQUIRED_PANELS.map((id) => PANEL_META[id].title),
-      ['Preview', 'Timeline', 'Tools', 'Lyrics', 'Edit', 'Sync'],
+      ['Preview', 'Timeline', 'Tools', 'Lyrics', 'Edit', 'Steps'],
     )
   })
 

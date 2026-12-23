@@ -54,6 +54,8 @@ export interface ProjectStoreState {
   /** Pull in what a finished job wrote to disk, keeping playback position and Undo. */
   applyJobResult: (kind: 'sync' | 'resync' | 'separate' | 'download') => Promise<boolean>
   updateMeta: (patch: Partial<SongMeta>) => void
+  /** Remember that every word was timed by hand. */
+  markTimed: () => void
   setAutosaveMode: (mode: AutosaveMode) => void
 }
 
@@ -469,7 +471,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
       // A running sync writes the lyrics itself; saving now could overwrite its result.
       if (useEditorStore.getState().locked && reason !== 'before-action') {
-        if (reason === 'manual') toast.info('Your lyrics are saved when the sync finishes.')
+        if (reason === 'manual') toast.info('Your lyrics are saved when AI is done.')
         return
       }
 
@@ -553,7 +555,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       const { activeProject } = get()
       if (!activeProject || !isTauriRuntime()) return
       if (useEditorStore.getState().locked) {
-        toast.info('Wait for the sync to finish, or cancel it, before restoring.')
+        toast.info('Wait until AI is done, or cancel it, before restoring.')
         return
       }
       logAction('project', 'restoreSaveSnapshot', { projectId: activeProject.id, hash })
@@ -606,7 +608,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       const { activeProject } = get()
       if (!activeProject) return false
       if (useEditorStore.getState().locked) {
-        toast.info('Wait for the sync to finish, or cancel it, before adding lyrics.')
+        toast.info('Wait until AI is done, or cancel it, before adding lyrics.')
         return false
       }
 
@@ -687,7 +689,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         if (local?.id !== activeProject.id) return false
 
         if (kind === 'sync' || kind === 'resync') {
-          adoptLyrics(bundle, 'Sync lyrics')
+          adoptLyrics(bundle, 'Time with AI')
           if (bundle.has_vocals && !hasVocals) loadBundleAudio(bundle, get().mediaServerPort)
           return true
         }
@@ -752,6 +754,19 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           saveLabel: 'Unsaved',
         }
       })
+    },
+
+    markTimed: () => {
+      const { activeProject } = get()
+      if (!activeProject || activeProject.synced) return
+      logAction('project', 'markTimed', { projectId: activeProject.id })
+      const project: Project = { ...activeProject, synced: true }
+      set((s) => ({
+        activeProject: project,
+        activeBundle: s.activeBundle ? { ...s.activeBundle, project } : null,
+        saveLabel: 'Unsaved',
+      }))
+      useEditorStore.setState({ dirty: true })
     },
 
     setAutosaveMode: (autosaveMode) => {

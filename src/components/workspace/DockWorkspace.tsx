@@ -12,7 +12,7 @@ import { Maximize2, Minimize2 } from 'lucide-react'
 import { InspectorPanel } from '@/components/workspace/panels/InspectorPanel'
 import { LyricsPanel } from '@/components/workspace/panels/LyricsPanel'
 import { ProgramPanel } from '@/components/workspace/panels/ProgramPanel'
-import { SyncPanel } from '@/components/workspace/panels/SyncPanel'
+import { StepsPanel } from '@/components/workspace/panels/StepsPanel'
 import { TimelinePanel } from '@/components/workspace/panels/TimelinePanel'
 import { ToolsPanel } from '@/components/workspace/panels/ToolsPanel'
 import {
@@ -39,7 +39,7 @@ const PANEL_COMPONENTS: Record<StudioPanelId, React.FC<IDockviewPanelProps>> = {
   tools: () => <ToolsPanel />,
   lyrics: () => <LyricsPanel />,
   inspector: () => <InspectorPanel />,
-  sync: () => <SyncPanel />,
+  sync: () => <StepsPanel />,
 }
 
 function panelMetaOptions(id: StudioPanelId) {
@@ -142,6 +142,11 @@ function tryRestoreLayout(api: DockviewApi): boolean {
     if (api.panels.length === 0) {
       api.clear()
       return false
+    }
+    // Saved layouts keep the panel names from when they were saved.
+    for (const panel of api.panels) {
+      const meta = PANEL_META[panel.id as StudioPanelId]
+      if (meta) panel.api.setTitle(meta.title)
     }
     applyPanelConstraints(api)
     return true

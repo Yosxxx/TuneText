@@ -159,7 +159,7 @@ function pushUndoEntry(stack: UndoEntry[], entry: UndoEntry): UndoEntry[] {
 
 function blockedByLock(state: EditorStoreState): boolean {
   if (!state.locked) return false
-  toast.info('Lyrics are locked while syncing. Cancel the sync to edit now.', { id: 'lyrics-locked' })
+  toast.info('Lyrics are locked while AI times them. Cancel it to edit now.', { id: 'lyrics-locked' })
   return true
 }
 

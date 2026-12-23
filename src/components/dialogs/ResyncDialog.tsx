@@ -42,7 +42,7 @@ export function ResyncDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <RefreshCw className="size-4 text-playhead" />
-            {first === last ? 'Sync this line again' : 'Sync these lines again'}
+            {first === last ? 'Time this line again' : 'Time these lines again'}
           </DialogTitle>
           <DialogDescription>
             Times only the lines below. The rest of the song stays as it is.
@@ -68,7 +68,7 @@ export function ResyncDialog() {
           </Button>
           <Button disabled={starting || chosen.length === 0} onClick={() => void handleStart()}>
             {starting ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            Sync again
+            Let AI do it
           </Button>
         </DialogFooter>
       </DialogContent>

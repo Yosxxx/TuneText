@@ -9,7 +9,6 @@ import { RelinkMediaDialog } from '@/components/dialogs/RelinkMediaDialog'
 import { ResyncDialog } from '@/components/dialogs/ResyncDialog'
 import { SaveHistoryDialog } from '@/components/dialogs/SaveHistoryDialog'
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog'
-import { SyncPromptDialog } from '@/components/dialogs/SyncPromptDialog'
 import { HomeScreen } from '@/components/home/HomeScreen'
 import { DownloadProgressWidget } from '@/components/shell/DownloadProgressWidget'
 import { SyncBanner } from '@/components/shell/SyncBanner'
@@ -159,7 +158,6 @@ export function App() {
       <ResyncDialog />
       <ExportWarningDialog />
       <EngineSetupDialog />
-      <SyncPromptDialog />
       <SaveHistoryDialog />
       <RelinkMediaDialog />
       <ShortcutsDialog />

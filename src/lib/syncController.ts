@@ -135,7 +135,7 @@ async function startWaitingDownloads(): Promise<void> {
  */
 export async function startSync(range?: readonly [number, number]): Promise<boolean> {
   if (!isTauriRuntime()) {
-    toast.info('Syncing works in the TuneText desktop app.')
+    toast.info('AI timing works in the TuneText desktop app.')
     return false
   }
   const project = useProjectStore.getState().activeProject
@@ -183,7 +183,7 @@ export async function startSync(range?: readonly [number, number]): Promise<bool
   } catch (err) {
     logError('sync', 'start:error', err, { projectId: project.id })
     refreshLock()
-    reportAiError('Could not start syncing', err)
+    reportAiError('Could not start AI', err)
     return false
   }
 }
@@ -192,6 +192,7 @@ export async function startSync(range?: readonly [number, number]): Promise<bool
 export async function syncWhenReady(): Promise<void> {
   const project = useProjectStore.getState().activeProject
   if (!project) return
+  useUiStore.getState().setHandTimingId(null)
   useUiStore.getState().setSyncWhenReadyId(project.id)
   await continueWaitingSync({ ask: true })
 }
@@ -260,9 +261,9 @@ async function handleJobEnd(job: JobInfo): Promise<void> {
     // Stay locked until the new timing is on screen, so no edit can slip in between.
     const applied = job.status === 'done' && (await projectStore.applyJobResult(job.kind as 'sync' | 'resync'))
     refreshLock()
-    if (applied) toast.success('Lyrics synced. Undo brings back the old timing.')
-    else if (job.status === 'error') toast.error(`Sync failed: ${job.error ?? 'Unknown error'}`)
-    else if (job.status === 'cancelled') toast.info('Sync cancelled. Your lyrics were not changed.')
+    if (applied) toast.success('AI timed your lyrics. Undo brings back the old times.')
+    else if (job.status === 'error') toast.error(`AI could not time the lyrics: ${job.error ?? 'Unknown error'}`)
+    else if (job.status === 'cancelled') toast.info('Cancelled. Your lyrics were not changed.')
     return
   }
 
@@ -304,6 +305,7 @@ export function installJobWatcher(): () => void {
       refreshLock()
       // Never start a sync by surprise in a project the user left and came back to.
       useUiStore.getState().setSyncWhenReadyId(null)
+      useUiStore.getState().setHandTimingId(null)
     }
     const project = state.activeProject
     // The user chose a file instead, so the waiting link must not replace it.

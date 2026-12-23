@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { fmtDurationShort } from '@/lib/format'
 import { logAction, logError } from '@/lib/logger'
 import { detectLyricsKind } from '@/lib/lyricsKind'
+import { songTitleForSearch } from '@/lib/steps'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
 import { continueWaitingSync } from '@/lib/syncController'
@@ -37,7 +38,7 @@ export function AddLyricsDialog() {
           <DialogDescription>
             {replacing
               ? 'This replaces the lyrics you have now. Undo brings them back.'
-              : 'Paste the words, open a file, or search for the song.'}
+              : 'Only the words are needed. AI or you can time them afterwards.'}
           </DialogDescription>
         </DialogHeader>
         <AddLyricsBody onDone={() => setOpen(false)} />
@@ -63,11 +64,11 @@ export function AddLyricsBody({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <Tabs defaultValue="paste" className="gap-3">
+    <Tabs defaultValue={useUiStore.getState().addLyricsTab} className="gap-3">
       <TabsList className="w-full">
-        <TabsTrigger value="paste">Paste</TabsTrigger>
-        <TabsTrigger value="file">Open file</TabsTrigger>
-        <TabsTrigger value="search">Search online</TabsTrigger>
+        <TabsTrigger value="search">Find online</TabsTrigger>
+        <TabsTrigger value="paste">Paste or type</TabsTrigger>
+        <TabsTrigger value="file">Open a file</TabsTrigger>
       </TabsList>
       <TabsContent value="paste">
         <PasteTab adding={adding} onAdd={add} />
@@ -186,7 +187,7 @@ function SearchTab({ adding, onAdd }: TabProps) {
 
   useEffect(() => {
     const meta = useProjectStore.getState().activeProject?.meta
-    setTitle(meta?.title ?? '')
+    setTitle(songTitleForSearch(meta?.title ?? '', meta?.artist ?? ''))
     setArtist(meta?.artist ?? '')
   }, [])
 

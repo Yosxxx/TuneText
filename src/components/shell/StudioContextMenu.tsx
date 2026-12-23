@@ -161,7 +161,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-resync',
-        label: selectedRange ? 'Sync these lines again…' : 'Sync this line again…',
+        label: selectedRange ? 'Time these lines again…' : 'Time this line again…',
         icon: <RefreshCw className="size-3.5 text-playhead" />,
         disabled: !line || editor.locked,
         onSelect: () => ui.openResyncDialog(selectedRange ?? [menu.lineIdx, menu.lineIdx]),

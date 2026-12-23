@@ -242,7 +242,7 @@ export function LyricsPanel() {
               title="Time the selected line(s) again with AI"
             >
               <RefreshCw />
-              Sync again
+              Time again
             </Button>
           )}
         </div>
@@ -304,7 +304,7 @@ export function LyricsPanel() {
               onClick={() => openResyncDialog([rangeBounds.lo, rangeBounds.hi])}
             >
               <RefreshCw />
-              Sync these lines again
+              Time these lines again
             </Button>
             <Button
               size="icon-xs"

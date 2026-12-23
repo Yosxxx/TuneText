@@ -54,6 +54,8 @@ export interface HoldTPreview {
   startMs: number
 }
 
+export type AddLyricsTab = 'search' | 'paste' | 'file'
+
 export interface PanelFocusRequest {
   id: StudioPanelId
   nonce: number
@@ -80,12 +82,14 @@ export interface UiStoreState {
   shortcutsOpen: boolean
   relinkMediaOpen: boolean
   addLyricsOpen: boolean
+  addLyricsTab: AddLyricsTab
   resyncOpen: boolean
   resyncRange: [number, number] | null
   /** Export waiting for the user to decide what to do about words without a time. */
   pendingExport: ExportFormat | null
   engineSetupOpen: boolean
-  syncPromptOpen: boolean
+  /** Project being timed by hand, while the instructions are on screen. */
+  handTimingId: string | null
   /** Project whose lyrics sync by themselves once the song, the words and AI are ready. */
   syncWhenReadyId: string | null
   contextMenu: StudioContextMenuState | null
@@ -108,11 +112,12 @@ export interface UiStoreState {
   setShortcutsOpen: (open: boolean) => void
   setRelinkMediaOpen: (open: boolean) => void
   setAddLyricsOpen: (open: boolean) => void
+  openAddLyrics: (tab: AddLyricsTab) => void
   openResyncDialog: (range: [number, number]) => void
   setResyncOpen: (open: boolean) => void
   setPendingExport: (format: ExportFormat | null) => void
   setEngineSetupOpen: (open: boolean) => void
-  setSyncPromptOpen: (open: boolean) => void
+  setHandTimingId: (projectId: string | null) => void
   setSyncWhenReadyId: (projectId: string | null) => void
   openContextMenu: (menu: StudioContextMenuState) => void
   closeContextMenu: () => void
@@ -148,11 +153,12 @@ export const useUiStore = create<UiStoreState>((set) => ({
   shortcutsOpen: false,
   relinkMediaOpen: false,
   addLyricsOpen: false,
+  addLyricsTab: 'search',
   resyncOpen: false,
   resyncRange: null,
   pendingExport: null,
   engineSetupOpen: false,
-  syncPromptOpen: false,
+  handTimingId: null,
   syncWhenReadyId: null,
   contextMenu: null,
 
@@ -255,6 +261,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'setRelinkMediaOpen', { open: relinkMediaOpen })
     set({ relinkMediaOpen })
   },
+  openAddLyrics: (addLyricsTab) => {
+    logAction('ui.action', 'openAddLyrics', { tab: addLyricsTab })
+    set({ addLyricsTab, addLyricsOpen: true })
+  },
   setAddLyricsOpen: (addLyricsOpen) => {
     logAction('ui.action', 'setAddLyricsOpen', { open: addLyricsOpen })
     set({ addLyricsOpen })
@@ -271,10 +281,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'setPendingExport', { format: pendingExport })
     set({ pendingExport })
   },
-  setSyncPromptOpen: (syncPromptOpen) => {
-    logAction('ui.action', 'setSyncPromptOpen', { open: syncPromptOpen })
-    set({ syncPromptOpen })
-  },
+  setHandTimingId: (handTimingId) => set({ handTimingId }),
   setSyncWhenReadyId: (syncWhenReadyId) => set({ syncWhenReadyId }),
   setEngineSetupOpen: (engineSetupOpen) => {
     logAction('ui.action', 'setEngineSetupOpen', { open: engineSetupOpen })

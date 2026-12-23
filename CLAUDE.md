@@ -28,7 +28,9 @@ Never show model names, GPU/VRAM/CUDA, stems, ports or library names. Quality is
 
 | Say | Internal name |
 | --- | --- |
-| Preview, Edit, Sync | panel ids `program`, `inspector`, `sync` |
+| Preview, Edit, Steps | panel ids `program`, `inspector`, `sync` |
+| Time the lyrics, Let AI do it | sync. Never show the word "sync" |
+| Do it myself | hand timing with T (`handTimingId`) |
 | Unplaced word | `_parked` |
 | Pause after word | word with an explicit `end_ms` before the next word ("breath gap") |
 | Set start here | stamp |
@@ -42,6 +44,7 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 
 - `src/store/`: `editorStore` (lyrics, undo, `locked`), `projectStore` (load/save, `applyJobResult`), `playbackStore` (clock), `jobsStore`, `uiStore`
 - `src/lib/syncController.ts`: the only place that starts syncs and reacts to finished jobs
+- `src/lib/steps.ts`: which of the three steps (song, lyrics, timing) is done and which is next. Shown by `StepsPanel`
 - `src/lib/exportLyrics.ts`: the only place that exports
 - `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
 - `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
@@ -61,7 +64,8 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - Saving keeps unplaced words as they are. Only export may estimate their times, in the file only, after asking.
 - During a sync the lyrics are locked: every edit path in `editorStore` refuses, and saves are skipped. Playback still works. The result goes in through `replaceDoc`, so Undo restores the old timing.
 - Link downloads need the AI setup. A link added before that waits in `src/lib/pendingLinks.ts`, survives a restart, and starts when the setup is done.
-- After a project is created, only the skippable "Sync the lyrics right away?" window may open, never the AI setup. **Sync now** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.
+- After a project is created no window may open by itself. The Steps panel guides, one question at a time, and never blocks other panels. **Let AI do it** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.
+- Timing counts as done when `project.synced` is set and every line with text has words.
 - A finished download must not replace lyrics the user edited meanwhile.
 - AI installs only into `%LOCALAPPDATA%\TuneText\engine`, only when the user clicks "Set up AI". It is a multi-gigabyte download: never start it yourself.
 - Old projects still open. Their styling settings are ignored.

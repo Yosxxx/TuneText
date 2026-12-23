@@ -249,10 +249,7 @@ export function HomeScreen() {
             if (mediaUrlInput) {
               await downloadSong(res.project.id, mediaUrlInput, { offerSetup: false })
             }
-            // Without a song there is nothing to sync yet.
-            if (mediaUrlInput || createParams.mediaPath) {
-              useUiStore.getState().setSyncPromptOpen(true)
-            }
+            useUiStore.getState().focusPanel('sync')
           }
           return Boolean(res)
         }}
@@ -335,7 +332,7 @@ export function ProjectCard({
           {project.synced && (
             <Badge variant="success" className="bg-background/85 backdrop-blur-xs">
               <CheckCircle2 />
-              Synced
+              Timed
             </Badge>
           )}
         </div>
