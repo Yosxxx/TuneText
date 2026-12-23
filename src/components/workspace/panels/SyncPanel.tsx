@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AudioLines, FileMusic, FileUp, Loader2, Sparkles, X } from 'lucide-react'
+import { AudioLines, Download, FileMusic, FileUp, Loader2, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -11,20 +11,135 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { QualityPicker } from '@/components/workspace/QualityPicker'
-import { getAiStatus } from '@/lib/aiStatus'
+import { findRunningSetup, getAiStatus } from '@/lib/aiStatus'
 import { LANGUAGES } from '@/lib/format'
-import { findRunningSync, startSync } from '@/lib/syncController'
+import { usePendingLinks } from '@/lib/pendingLinks'
+import { downloadSong, findRunningDownload, findRunningSync, startSync } from '@/lib/syncController'
 import { isTauriRuntime } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
 import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
+import type { JobInfo } from '@/types/jobs'
 
 const SONG_FIELDS = [
   { key: 'title', label: 'Title', placeholder: 'Song title' },
   { key: 'artist', label: 'Artist', placeholder: 'Artist name' },
   { key: 'album', label: 'Album', placeholder: 'Optional' },
 ] as const
+
+function JobProgress({ job }: { job: JobInfo }) {
+  const pct = Math.max(0, Math.min(100, Math.round(job.progress * 100)))
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="truncate text-muted-foreground">{job.step}</span>
+        <span className="font-timecode shrink-0 text-foreground">{pct}%</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        className="h-1.5 w-full overflow-hidden rounded-full bg-background"
+      >
+        <div
+          className="h-full rounded-full bg-playhead transition-[width]"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  )
+}
+
+/** Shown while a project has no song: choose a file, or paste a link and watch it download. */
+function SongSource({ projectId }: { projectId: string }) {
+  const jobs = useJobsStore((s) => s.jobs)
+  const cancelJob = useJobsStore((s) => s.cancelJob)
+  const waiting = usePendingLinks((s) => Boolean(s.links[projectId]))
+  const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
+  const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
+  const [link, setLink] = useState('')
+  const [starting, setStarting] = useState(false)
+
+  const download = findRunningDownload(jobs, projectId)
+  const setup = findRunningSetup(jobs)
+  const card = 'flex flex-col gap-2 rounded-md border border-border bg-surface-recessed p-3'
+
+  if (download) {
+    return (
+      <div className={card}>
+        <span className="text-xs font-medium text-foreground">Downloading your song</span>
+        <JobProgress job={download} />
+        <Button size="sm" variant="outline" onClick={() => void cancelJob(download.id)}>
+          <X />
+          Cancel download
+        </Button>
+      </div>
+    )
+  }
+
+  const chooseFile = (
+    <Button
+      variant={waiting ? 'outline' : 'default'}
+      className="w-full"
+      onClick={() => setRelinkMediaOpen(true)}
+    >
+      <FileMusic />
+      {waiting ? 'Choose a file instead' : 'Choose song file'}
+    </Button>
+  )
+
+  if (waiting) {
+    return (
+      <div className={card}>
+        <span className="text-xs font-medium text-foreground">Your song is waiting for AI setup</span>
+        <p className="text-[10px] leading-relaxed text-muted-foreground">
+          It downloads by itself when the setup is done.
+        </p>
+        {setup ? (
+          <JobProgress job={setup} />
+        ) : (
+          <Button className="w-full" onClick={() => setEngineSetupOpen(true)}>
+            <Sparkles />
+            Set up AI
+          </Button>
+        )}
+        {chooseFile}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {chooseFile}
+      <form
+        className="flex gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setStarting(true)
+          void downloadSong(projectId, link)
+            .then((ok) => ok && setLink(''))
+            .finally(() => setStarting(false))
+        }}
+      >
+        <Input
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+          placeholder="Or paste a YouTube link"
+          aria-label="YouTube link"
+        />
+        <Button type="submit" variant="secondary" disabled={starting || !link.trim()}>
+          {starting ? <Loader2 className="animate-spin" /> : <Download />}
+          Download
+        </Button>
+      </form>
+      <p className="text-[10px] leading-relaxed text-muted-foreground">
+        TuneText needs the song to time the lyrics.
+      </p>
+    </div>
+  )
+}
 
 export function SyncPanel() {
   const project = useProjectStore((s) => s.activeProject)
@@ -35,7 +150,6 @@ export function SyncPanel() {
   const jobs = useJobsStore((s) => s.jobs)
   const cancelJob = useJobsStore((s) => s.cancelJob)
   const setAddLyricsOpen = useUiStore((s) => s.setAddLyricsOpen)
-  const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
   const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
 
   const [starting, setStarting] = useState(false)
@@ -70,10 +184,7 @@ export function SyncPanel() {
       Cancel sync
     </Button>
   ) : !hasSong ? (
-    <Button className="w-full" onClick={() => setRelinkMediaOpen(true)}>
-      <FileMusic />
-      Choose song file
-    </Button>
+    <SongSource key={project.id} projectId={project.id} />
   ) : lineCount === 0 ? (
     <Button className="w-full" onClick={() => setAddLyricsOpen(true)}>
       <FileUp />
@@ -94,7 +205,7 @@ export function SyncPanel() {
   const hint = job
     ? 'You can listen while this runs. Editing comes back when it ends.'
     : !hasSong
-      ? 'TuneText needs the song to time the lyrics.'
+      ? null
       : lineCount === 0
         ? 'Add the words first, then sync them to the song.'
         : needsSetup
@@ -142,7 +253,7 @@ export function SyncPanel() {
 
         <div className="flex flex-col gap-1.5 pt-1">
           {action}
-          <p className="text-[10px] leading-relaxed text-muted-foreground">{hint}</p>
+          {hint && <p className="text-[10px] leading-relaxed text-muted-foreground">{hint}</p>}
         </div>
       </div>
     </ScrollArea>

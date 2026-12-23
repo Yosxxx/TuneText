@@ -35,12 +35,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
-import { getAiStatus } from '@/lib/aiStatus'
-import { logAction, logError } from '@/lib/logger'
-import { reportAiError, trackJob } from '@/lib/syncController'
+import { logAction } from '@/lib/logger'
+import { downloadSong } from '@/lib/syncController'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
-import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { ExtractedTags, MediaMode, ProjectSummary } from '@/types/project'
@@ -240,30 +238,10 @@ export function HomeScreen() {
         onOpenChange={setNewProjectOpen}
         onCreate={async (payload) => {
           const { mediaUrlInput, ...createParams } = payload
-          const { engineStatus, jobs } = useJobsStore.getState()
-          if (mediaUrlInput && isTauriRuntime() && getAiStatus(engineStatus, jobs) === 'setup') {
-            // Links are downloaded by the same install that runs AI. Keep the form as it is.
-            toast.info('Downloading from a link needs the AI setup first.')
-            useUiStore.getState().setEngineSetupOpen(true)
-            return false
-          }
           const res = await createProject(createParams)
           if (res) {
             setNewProjectOpen(false)
-            if (mediaUrlInput && isTauriRuntime()) {
-              try {
-                const job = await tauriApi.downloadMediaUrl(res.project.id, mediaUrlInput)
-                trackJob(job)
-                logAction('home', 'startUrlDownload', {
-                  projectId: res.project.id,
-                  jobId: job.id,
-                })
-                toast.success('Downloading the song…')
-              } catch (err) {
-                logError('home', 'startUrlDownloadFailed', err, { projectId: res.project.id })
-                reportAiError('Could not start the download', err)
-              }
-            }
+            if (mediaUrlInput) await downloadSong(res.project.id, mediaUrlInput)
           }
           return Boolean(res)
         }}

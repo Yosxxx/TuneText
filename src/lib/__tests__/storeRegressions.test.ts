@@ -62,6 +62,13 @@ interface StoreBundleHarness {
   }
   startSync: (range?: readonly [number, number]) => Promise<boolean>
   installJobWatcher: () => () => void
+  downloadSong: (projectId: string, link: string) => Promise<boolean>
+  usePendingLinks: {
+    getState: () => {
+      links: Record<string, string>
+      setLink: (projectId: string, url: string | null) => void
+    }
+  }
   soundEngine: {
     loadStems: (mixUrl: string | null, vocalsUrl: string | null) => Promise<void>
   }
@@ -131,7 +138,8 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       import { useProjectStore } from '@/store/projectStore'
       import { useUiStore } from '@/store/uiStore'
       import { useEditorStore } from '@/store/editorStore'
-      import { installJobWatcher, startSync } from '@/lib/syncController'
+      import { downloadSong, installJobWatcher, startSync } from '@/lib/syncController'
+      import { usePendingLinks } from '@/lib/pendingLinks'
       import { soundEngine } from '@/engine/audio/soundEngine'
       import { clearAppLogs, getAppLogs } from '@/lib/logger'
 
@@ -142,6 +150,8 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         useEditorStore,
         installJobWatcher,
         startSync,
+        downloadSong,
+        usePendingLinks,
         soundEngine,
         clearAppLogs,
         getAppLogs,
@@ -464,6 +474,36 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(editor().doc?.lines[0].text, 'typed meanwhile')
       assert.equal(editor().dirty, true)
       assert.equal(loads, 1)
+    })
+
+    it('keeps a link added during the AI setup and downloads it when the setup is done', async () => {
+      const link = 'https://www.youtube.com/watch?v=abc'
+      const waiting = () => stores.usePendingLinks.getState().links
+      stores.useProjectStore.setState({ activeProject: { ...project, media: null } })
+      responses.download_media_url = () => job('download', 'running')
+      responses.get_engine_status = () => ({ state: 'idle', device: 'auto', model: null, vram_mb: null, ffmpeg_path: null })
+      stores.useJobsStore.setState({
+        engineStatus: { state: 'unconfigured', device: 'auto', model: null, vram_mb: null, ffmpeg_path: null },
+        jobs: { 'job-setup': job('setup', 'running') },
+      })
+
+      assert.equal(await stores.downloadSong(project.id, 'not a link'), false)
+      assert.equal(await stores.downloadSong(project.id, ` ${link} `), true)
+      assert.equal(ran('download_media_url').length, 0)
+      assert.equal(waiting()[project.id], link)
+
+      stores.useJobsStore.getState().upsertJob(job('setup', 'done'))
+      await settle()
+      assert.equal(ran('download_media_url').length, 1, 'starts exactly once')
+      assert.equal(ran('download_media_url')[0].args.url, link)
+      assert.deepEqual(waiting(), {})
+      stores.useJobsStore.setState({ jobs: {} })
+    })
+
+    it('forgets a waiting link when the user chooses a file instead', () => {
+      stores.usePendingLinks.getState().setLink(project.id, 'https://example.com/song')
+      stores.useProjectStore.setState({ activeProject: { ...project } })
+      assert.deepEqual(stores.usePendingLinks.getState().links, {})
     })
 
     it('saves unplaced words as unplaced, and makes added lyrics undoable', async () => {

@@ -534,7 +534,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.doesNotMatch(readableText(stripHtml), /stem|px\/s/i)
   })
 
-  it('DownloadProgressWidget renders collapsed bottom-right circular progress ring by default and percentage bar when expanded', () => {
+  it('DownloadProgressWidget shows a full progress card straight away, for downloads and the AI setup', () => {
     const { React, renderToStaticMarkup, DownloadProgressWidget, selectDownloadJob } = ui
 
     const runningJob = {
@@ -566,24 +566,21 @@ describe('UI component interaction and regression checks (real React SSR via esb
 
     ui.useJobsStore.setState({ jobs: { 'dl-1': runningJob } })
 
-    const collapsedHtml = renderToStaticMarkup(React.createElement(DownloadProgressWidget))
-    assert.match(collapsedHtml, /right-4/)
-    assert.match(collapsedHtml, /bottom-8/)
-    assert.match(collapsedHtml, /rounded-full/)
-    assert.match(collapsedHtml, /<svg/)
-    assert.match(collapsedHtml, /<circle/)
-    assert.match(collapsedHtml, /42%/)
-    assert.doesNotMatch(collapsedHtml, /role="progressbar"/)
-
-    const expandedHtml = renderToStaticMarkup(
-      React.createElement(DownloadProgressWidget, { defaultExpanded: true }),
-    )
+    const expandedHtml = renderToStaticMarkup(React.createElement(DownloadProgressWidget))
+    assert.match(expandedHtml, /Downloading song/)
     assert.match(expandedHtml, /role="region"/)
     assert.match(expandedHtml, /role="progressbar"/)
     assert.match(expandedHtml, /aria-valuenow="42"/)
     assert.match(expandedHtml, /width:42%/)
     assert.match(expandedHtml, /Cancel/)
-    assert.match(expandedHtml, /Dismiss/)
+    assert.match(expandedHtml, /Shrink/)
+
+    ui.useJobsStore.setState({
+      jobs: { ai: { ...runningJob, id: 'ai', kind: 'setup', project_id: 'engine', progress: 0.6 } },
+    })
+    const setupHtml = renderToStaticMarkup(React.createElement(DownloadProgressWidget))
+    assert.match(setupHtml, /Setting up AI/)
+    assert.match(setupHtml, /60%/)
   })
 
   it('SyncPanel shows song details, plain quality choices and one main button', () => {
@@ -605,6 +602,36 @@ describe('UI component interaction and regression checks (real React SSR via esb
       readableText(html),
       /whisper|large-v3|turbo|CUDA|VRAM|stem|LRCLIB|Karaoke|Font/i,
     )
+  })
+
+  it('SyncPanel offers a link box without a song, then shows the download', () => {
+    const { React, renderToStaticMarkup, SyncPanel } = ui
+    const render = () => renderToStaticMarkup(React.createElement(SyncPanel))
+    const bundle = makeMockBundle()
+    const project = { ...bundle.project, media: null }
+    ui.useProjectStore.setState({ activeBundle: { ...bundle, project }, activeProject: project })
+    assert.match(render(), /Choose song file/)
+    assert.match(render(), /Or paste a YouTube link/)
+
+    ui.useJobsStore.setState({
+      jobs: {
+        d1: {
+          id: 'd1',
+          kind: 'download',
+          project_id: project.id,
+          status: 'running',
+          progress: 0.42,
+          step: 'Downloading the song (42%)',
+          log: [],
+          error: null,
+          elapsed_sec: 4,
+        },
+      },
+    })
+    const html = render()
+    assert.match(html, /Downloading your song/)
+    assert.match(html, /aria-valuenow="42"/)
+    assert.doesNotMatch(html, /Choose song file/)
   })
 
   it('shows progress, the lock notice and Cancel while a sync runs', () => {

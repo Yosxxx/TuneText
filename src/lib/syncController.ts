@@ -1,6 +1,8 @@
 import { toast } from 'sonner'
+import { findRunningSetup, getAiStatus } from '@/lib/aiStatus'
 import { modelForQuality } from '@/lib/format'
 import { logAction, logError } from '@/lib/logger'
+import { usePendingLinks } from '@/lib/pendingLinks'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
 import { useJobsStore } from '@/store/jobsStore'
@@ -46,6 +48,75 @@ export function reportAiError(prefix: string, err: unknown): void {
 export function trackJob(job: JobInfo): void {
   const jobs = useJobsStore.getState()
   if (!jobs.jobs[job.id]) jobs.upsertJob(job)
+}
+
+export function findRunningDownload(
+  jobs: Record<string, JobInfo>,
+  projectId: string | null | undefined,
+): JobInfo | null {
+  if (!projectId) return null
+  return (
+    Object.values(jobs).find(
+      (j) => j.kind === 'download' && j.status === 'running' && j.project_id === projectId,
+    ) ?? null
+  )
+}
+
+function waitForSetup(projectId: string, url: string): void {
+  usePendingLinks.getState().setLink(projectId, url)
+  if (findRunningSetup(useJobsStore.getState().jobs)) {
+    toast.info('Your song downloads as soon as the AI setup is done.')
+  } else {
+    toast.info('Set up AI first. Your song downloads right after.')
+    useUiStore.getState().setEngineSetupOpen(true)
+  }
+}
+
+/**
+ * Download a project's song from a link. The AI setup also installs the downloader, so before
+ * that is done the link is kept and starts by itself later. Resolves to false for a bad link.
+ */
+export async function downloadSong(projectId: string, link: string): Promise<boolean> {
+  const url = link.trim()
+  if (!/^https?:\/\/\S+$/i.test(url)) {
+    toast.error('Paste a full link that starts with https://')
+    return false
+  }
+  if (!isTauriRuntime()) {
+    toast.info('Downloading works in the TuneText desktop app.')
+    return false
+  }
+  const { engineStatus, jobs } = useJobsStore.getState()
+  if (getAiStatus(engineStatus, jobs) === 'setup' || findRunningSetup(jobs)) {
+    waitForSetup(projectId, url)
+    return true
+  }
+  try {
+    trackJob(await tauriApi.downloadMediaUrl(projectId, url))
+    usePendingLinks.getState().setLink(projectId, null)
+    logAction('download', 'start', { projectId })
+    return true
+  } catch (err) {
+    logError('download', 'start:error', err, { projectId })
+    if (isSetupError(err instanceof Error ? err.message : String(err))) {
+      waitForSetup(projectId, url)
+      return true
+    }
+    reportAiError('Could not start the download', err)
+    return false
+  }
+}
+
+/** Start the links that were waiting for the AI setup. */
+async function startWaitingDownloads(): Promise<void> {
+  const { engineStatus, jobs } = useJobsStore.getState()
+  if (getAiStatus(engineStatus, jobs) === 'setup' || findRunningSetup(jobs)) return
+  const { links, setLink } = usePendingLinks.getState()
+  for (const [projectId, url] of Object.entries(links)) {
+    // Removed first, so the same link can never start twice.
+    setLink(projectId, null)
+    await downloadSong(projectId, url)
+  }
 }
 
 /**
@@ -123,6 +194,7 @@ async function handleJobEnd(job: JobInfo): Promise<void> {
     } catch (err) {
       logError('jobs', 'refreshEngineStatus:error', err)
     }
+    if (job.status === 'done') await startWaitingDownloads()
     return
   }
 
@@ -159,6 +231,8 @@ async function handleJobEnd(job: JobInfo): Promise<void> {
 export function installJobWatcher(): () => void {
   refreshLock()
   const stopJobs = useJobsStore.subscribe((state, prev) => {
+    // The first status after the app opens: links may still wait from last time.
+    if (state.engineStatus !== prev.engineStatus) void startWaitingDownloads()
     if (state.jobs === prev.jobs) return
     for (const job of Object.values(state.jobs)) {
       const before = prev.jobs[job.id]
@@ -171,6 +245,11 @@ export function installJobWatcher(): () => void {
   })
   const stopProject = useProjectStore.subscribe((state, prev) => {
     if (state.activeProject?.id !== prev.activeProject?.id) refreshLock()
+    const project = state.activeProject
+    // The user chose a file instead, so the waiting link must not replace it.
+    if (project?.media && usePendingLinks.getState().links[project.id]) {
+      usePendingLinks.getState().setLink(project.id, null)
+    }
   })
   return () => {
     stopJobs()

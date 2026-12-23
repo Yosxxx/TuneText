@@ -1,14 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, ChevronDown, Download, X, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { findRunningSetup } from '@/lib/aiStatus'
 import { logAction } from '@/lib/logger'
 import { cn } from '@/lib/utils'
 import { useJobsStore } from '@/store/jobsStore'
 import type { JobInfo } from '@/types/jobs'
 
-export interface DownloadProgressWidgetProps {
-  defaultExpanded?: boolean
-}
+/** A finished download needs no action, so its card closes by itself. */
+const CLOSE_WHEN_DONE_MS = 8000
 
 function clampProgressPercent(job: JobInfo): number {
   if (job.status === 'done') return 100
@@ -22,7 +22,6 @@ export function selectDownloadJob(
   dismissedIds: ReadonlySet<string>,
 ): JobInfo | null {
   const downloadJobs = Object.values(jobs).filter((j) => j.kind === 'download')
-  if (downloadJobs.length === 0) return null
 
   // Prefer the most recent active 'running' download job
   for (let i = downloadJobs.length - 1; i >= 0; i--) {
@@ -39,28 +38,38 @@ export function selectDownloadJob(
     }
   }
 
-  return null
+  return findRunningSetup(jobs)
 }
 
 const RING_RADIUS = 20
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
 
-export function DownloadProgressWidget({
-  defaultExpanded = false,
-}: DownloadProgressWidgetProps) {
+/** Progress of a song download or the AI setup. Opens as a card and can shrink to a ring. */
+export function DownloadProgressWidget() {
   const jobs = useJobsStore((s) => s.jobs)
   const cancelJob = useJobsStore((s) => s.cancelJob)
 
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set())
-  const [expanded, setExpanded] = useState<boolean>(defaultExpanded)
+  const [shrunkId, setShrunkId] = useState<string | null>(null)
 
   const job = useMemo(
     () => selectDownloadJob(jobs, dismissedIds),
     [jobs, dismissedIds],
   )
 
+  const doneId = job?.status === 'done' ? job.id : null
+  useEffect(() => {
+    if (!doneId) return
+    const timer = setTimeout(
+      () => setDismissedIds((prev) => new Set(prev).add(doneId)),
+      CLOSE_WHEN_DONE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [doneId])
+
   if (!job) return null
 
+  const isSetup = job.kind === 'setup'
   const pct = clampProgressPercent(job)
   const isRunning = job.status === 'running'
   const isDone = job.status === 'done'
@@ -69,12 +78,12 @@ export function DownloadProgressWidget({
 
   const handleExpand = () => {
     logAction('ui.download', 'expandWidget', { jobId: job.id, status: job.status, pct })
-    setExpanded(true)
+    setShrunkId(null)
   }
 
   const handleCollapse = () => {
     logAction('ui.download', 'collapseWidget', { jobId: job.id })
-    setExpanded(false)
+    setShrunkId(job.id)
   }
 
   const handleDismiss = () => {
@@ -84,7 +93,6 @@ export function DownloadProgressWidget({
       next.add(job.id)
       return next
     })
-    setExpanded(false)
   }
 
   const handleCancel = () => {
@@ -92,12 +100,12 @@ export function DownloadProgressWidget({
     void cancelJob(job.id)
   }
 
-  if (!expanded) {
+  if (shrunkId === job.id) {
     return (
       <button
         type="button"
         onClick={handleExpand}
-        aria-label={`Download progress ${pct}% — click to expand`}
+        aria-label={`${isSetup ? 'AI setup' : 'Download'} ${pct}%. Click to show more`}
         title={job.step || `Downloading (${pct}%)`}
         className={cn(
           'fixed right-4 bottom-8 z-40 flex size-12 items-center justify-center rounded-full border border-border bg-card/95 text-foreground shadow-xl backdrop-blur-xs transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
@@ -149,7 +157,7 @@ export function DownloadProgressWidget({
   return (
     <div
       role="region"
-      aria-label="Song download"
+      aria-label={isSetup ? 'AI setup' : 'Song download'}
       className="fixed right-4 bottom-8 z-40 flex w-72 flex-col gap-2.5 rounded-lg border border-border bg-card/95 p-3 text-xs text-card-foreground shadow-2xl backdrop-blur-xs"
     >
       <div className="flex items-start justify-between gap-2">
@@ -167,7 +175,9 @@ export function DownloadProgressWidget({
                 ? 'Song downloaded'
                 : isError
                   ? 'Download failed'
-                  : 'Downloading song'}
+                  : isSetup
+                    ? 'Setting up AI'
+                    : 'Downloading song'}
             </div>
             <div className="truncate text-[10px] text-muted-foreground" title={job.step}>
               {job.step || (isDone ? 'Added to your project' : 'Preparing download…')}
@@ -181,21 +191,23 @@ export function DownloadProgressWidget({
             variant="ghost"
             size="icon-xs"
             onClick={handleCollapse}
-            title="Collapse"
-            aria-label="Collapse download progress"
+            title="Shrink"
+            aria-label="Shrink progress"
           >
             <ChevronDown className="size-3.5" />
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            onClick={handleDismiss}
-            title="Dismiss"
-            aria-label="Dismiss download progress"
-          >
-            <X className="size-3.5" />
-          </Button>
+          {!isRunning && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={handleDismiss}
+              title="Close"
+              aria-label="Close progress"
+            >
+              <X className="size-3.5" />
+            </Button>
+          )}
         </div>
       </div>
 
@@ -232,15 +244,16 @@ export function DownloadProgressWidget({
         <p className="line-clamp-2 text-[10px] leading-snug text-status-err">{job.error}</p>
       )}
 
-      <div className="flex items-center justify-end gap-1.5">
-        {isRunning && (
+      <div className="flex items-center justify-end">
+        {isRunning ? (
           <Button type="button" size="xs" variant="outline" onClick={handleCancel}>
             Cancel
           </Button>
+        ) : (
+          <Button type="button" size="xs" variant="ghost" onClick={handleDismiss}>
+            Close
+          </Button>
         )}
-        <Button type="button" size="xs" variant="ghost" onClick={handleDismiss}>
-          Dismiss
-        </Button>
       </div>
     </div>
   )

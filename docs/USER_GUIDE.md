@@ -4,7 +4,7 @@ TuneText times song lyrics. You give it a song and the words, and it gives you a
 
 ## Make your first timed lyrics
 
-1. **Start a project.** Click **New project** and choose a song or video from your computer, or paste a YouTube link.
+1. **Start a project.** Click **New project** and choose a song or video from your computer, or paste a YouTube link. Link downloads need step 3, so a link you add early waits and then downloads by itself. A progress bar shows at the bottom right.
 2. **Add the lyrics.** Click **Add lyrics**, then paste the words, open a file, or search online.
 3. **Set up AI.** You do this once. Click **Set up AI** and leave it to download. It is several gigabytes.
 4. **Sync.** In the **Sync** panel, pick the language and a quality, then click **Sync lyrics**.

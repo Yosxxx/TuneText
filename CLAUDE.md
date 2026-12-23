@@ -60,12 +60,14 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `_shares_line` (`previous`/`next`) marks a background part split from a main line, so LRCLIB export can rejoin it. It is saved but never exported.
 - Saving keeps unplaced words as they are. Only export may estimate their times, in the file only, after asking.
 - During a sync the lyrics are locked: every edit path in `editorStore` refuses, and saves are skipped. Playback still works. The result goes in through `replaceDoc`, so Undo restores the old timing.
+- Link downloads need the AI setup. A link added before that waits in `src/lib/pendingLinks.ts`, survives a restart, and starts when the setup is done.
 - A finished download must not replace lyrics the user edited meanwhile.
 - AI installs only into `%LOCALAPPDATA%\TuneText\engine`, only when the user clicks "Set up AI". It is a multi-gigabyte download: never start it yourself.
 - Old projects still open. Their styling settings are ignored.
 
 ## Traps
 
+- While the owner runs `bun run tauri dev`, any change inside `src-tauri/` (icons too) restarts their app and kills a running AI setup, sync or download. Check for a running `tunetext.exe` first.
 - Keep `"dragDropEnabled": false` in `tauri.conf.json`, or panel dragging breaks.
 - `DropdownMenuLabel` must be inside `DropdownMenuGroup`, or it crashes.
 - `<SelectValue>` needs its label as children.
