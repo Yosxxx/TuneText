@@ -108,3 +108,30 @@ export const SYNC_QUALITIES: ReadonlyArray<{
 export function modelForQuality(quality: SyncQuality): string {
   return (SYNC_QUALITIES.find((q) => q.id === quality) ?? SYNC_QUALITIES[1]).model
 }
+
+export type VideoQuality =
+  | '144' | '240' | '360' | '480' | '720' | '1080' | '1440' | '2160' | 'max'
+
+/** Picture quality of a downloaded song, by the short side of the video. */
+export const VIDEO_QUALITIES: ReadonlyArray<{ id: VideoQuality; label: string }> = [
+  { id: '144', label: '144p' },
+  { id: '240', label: '240p' },
+  { id: '360', label: '360p' },
+  { id: '480', label: '480p' },
+  { id: '720', label: '720p' },
+  { id: '1080', label: '1080p' },
+  { id: '1440', label: '1440p' },
+  { id: '2160', label: '2160p (4K)' },
+  { id: 'max', label: 'Max' },
+]
+
+export const DEFAULT_VIDEO_QUALITY: VideoQuality = '1080'
+
+export function parseVideoQuality(value: string | null | undefined): VideoQuality {
+  return VIDEO_QUALITIES.find((q) => q.id === value)?.id ?? DEFAULT_VIDEO_QUALITY
+}
+
+/** Pixels for the downloader, or null for no limit. */
+export function maxHeightFor(quality: VideoQuality): number | null {
+  return quality === 'max' ? null : Number(quality)
+}

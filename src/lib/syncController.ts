@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
 import { findRunningSetup, getAiStatus } from '@/lib/aiStatus'
-import { modelForQuality } from '@/lib/format'
+import { maxHeightFor, modelForQuality } from '@/lib/format'
 import { logAction, logError } from '@/lib/logger'
 import { usePendingLinks } from '@/lib/pendingLinks'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
@@ -101,9 +101,10 @@ export async function downloadSong(
     return true
   }
   try {
-    trackJob(await tauriApi.downloadMediaUrl(projectId, url))
+    const quality = useUiStore.getState().videoQuality
+    trackJob(await tauriApi.downloadMediaUrl(projectId, url, maxHeightFor(quality)))
     usePendingLinks.getState().setLink(projectId, null)
-    logAction('download', 'start', { projectId })
+    logAction('download', 'start', { projectId, quality })
     return true
   } catch (err) {
     logError('download', 'start:error', err, { projectId })

@@ -493,6 +493,7 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         jobs: { 'job-setup': job('setup', 'running') },
       })
 
+      stores.useUiStore.setState({ videoQuality: '144' })
       assert.equal(await stores.downloadSong(project.id, 'not a link'), false)
       assert.equal(await stores.downloadSong(project.id, ` ${link} `), true)
       assert.equal(ran('download_media_url').length, 0)
@@ -502,6 +503,7 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       await settle()
       assert.equal(ran('download_media_url').length, 1, 'starts exactly once')
       assert.equal(ran('download_media_url')[0].args.url, link)
+      assert.equal(ran('download_media_url')[0].args.maxHeight, 144)
       assert.deepEqual(waiting(), {})
       stores.useJobsStore.setState({ jobs: {} })
     })

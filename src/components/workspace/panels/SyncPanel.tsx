@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { QualityPicker } from '@/components/workspace/QualityPicker'
+import { VideoQualitySelect } from '@/components/workspace/VideoQualitySelect'
 import { findRunningSetup, getAiStatus } from '@/lib/aiStatus'
 import { LANGUAGES } from '@/lib/format'
 import { usePendingLinks } from '@/lib/pendingLinks'
@@ -134,6 +135,7 @@ function SongSource({ projectId }: { projectId: string }) {
           Download
         </Button>
       </form>
+      <VideoQualitySelect />
       <p className="text-[10px] leading-relaxed text-muted-foreground">
         TuneText needs the song to time the lyrics.
       </p>

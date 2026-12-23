@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/select'
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
 import { logAction } from '@/lib/logger'
+import { VideoQualitySelect } from '@/components/workspace/VideoQualitySelect'
 import { downloadSong, isSongLink } from '@/lib/syncController'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
@@ -614,6 +615,7 @@ export function NewProjectModal({
                 <span className="text-[10px] text-muted-foreground">
                   Paste a YouTube link. The download runs while you work.
                 </span>
+                <VideoQualitySelect />
               </div>
             )}
 

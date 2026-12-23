@@ -13,6 +13,10 @@ TuneText times song lyrics. You give it a song and the words, and it gives you a
 
 You can skip AI and time the words yourself. See [Time words by hand](#time-words-by-hand).
 
+### Video quality for links
+
+When you paste a link you can pick a **Video quality**, from **144p** to **Max**. It only changes the picture. The sound is always the best available, so syncing works just as well at 144p. If the video doesn't have the quality you picked, you get the nearest one.
+
 ## Pick a quality
 
 | Quality | Use it when |

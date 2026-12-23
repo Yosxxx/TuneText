@@ -4,7 +4,13 @@ import type { EngineStatus, JobInfo } from '../../types/jobs.ts'
 import type { LyricsDoc, Word } from '../../types/lyrics.ts'
 import { getAiStatus } from '../aiStatus.ts'
 import { findUnplacedWords } from '../editOps.ts'
-import { SYNC_QUALITIES, modelForQuality } from '../format.ts'
+import {
+  maxHeightFor,
+  modelForQuality,
+  parseVideoQuality,
+  SYNC_QUALITIES,
+  VIDEO_QUALITIES,
+} from '../format.ts'
 import { detectLyricsKind } from '../lyricsKind.ts'
 import { isWordActive } from '../lyricSync.ts'
 
@@ -73,6 +79,18 @@ describe('getAiStatus', () => {
     assert.equal(getAiStatus(engine('loading'), running('download')), 'ready')
     assert.equal(getAiStatus(engine('busy'), running('sync')), 'working')
     assert.equal(getAiStatus(engine('unconfigured'), running('setup')), 'working')
+  })
+})
+
+describe('video quality', () => {
+  it('offers 144p up to Max, starts at 1080p and ignores unknown saved values', () => {
+    assert.equal(VIDEO_QUALITIES[0].label, '144p')
+    assert.equal(VIDEO_QUALITIES.at(-1)?.label, 'Max')
+    assert.equal(maxHeightFor('144'), 144)
+    assert.equal(maxHeightFor('max'), null)
+    assert.equal(parseVideoQuality(null), '1080')
+    assert.equal(parseVideoQuality('9000'), '1080')
+    assert.equal(parseVideoQuality('2160'), '2160')
   })
 })
 

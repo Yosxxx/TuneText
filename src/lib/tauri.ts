@@ -119,8 +119,9 @@ export const tauriApi = {
     language?: string | null
     device?: string | null
   }) => tracedInvoke<JobInfo>('run_resync_range', { params }),
-  downloadMediaUrl: (projectId: string, url: string) =>
-    tracedInvoke<JobInfo>('download_media_url', { projectId, url }),
+  /** `maxHeight` limits the picture. Null downloads the best there is. */
+  downloadMediaUrl: (projectId: string, url: string, maxHeight: number | null) =>
+    tracedInvoke<JobInfo>('download_media_url', { projectId, url, maxHeight }),
 
   // Jobs
   listJobs: () => tracedInvoke<JobInfo[]>('list_jobs'),

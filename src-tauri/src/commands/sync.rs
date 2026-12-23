@@ -933,6 +933,7 @@ pub fn download_media_url(
     state: State<'_, AppState>,
     project_id: String,
     url: String,
+    max_height: Option<u32>,
 ) -> Result<JobInfo, String> {
     let trimmed = url.trim().to_string();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
@@ -962,7 +963,12 @@ pub fn download_media_url(
     logger::log_event(
         "INFO",
         "download",
-        &format!("yt-dlp download started project={} url={}", project_id, trimmed),
+        &format!(
+            "yt-dlp download started project={} quality={} url={}",
+            project_id,
+            max_height.map(|h| format!("{h}p")).unwrap_or_else(|| "max".to_string()),
+            trimmed
+        ),
     );
 
     tauri::async_runtime::spawn(async move {
@@ -971,6 +977,7 @@ pub fn download_media_url(
             "cmd": "download",
             "url": trimmed,
             "out_dir": dl_dir.to_string_lossy(),
+            "max_height": max_height,
         });
 
         let j_ref = Arc::clone(&jobs);

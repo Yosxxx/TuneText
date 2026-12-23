@@ -616,6 +616,8 @@ describe('UI component interaction and regression checks (real React SSR via esb
     ui.useProjectStore.setState({ activeBundle: { ...bundle, project }, activeProject: project })
     assert.match(render(), /Choose song file/)
     assert.match(render(), /Or paste a YouTube link/)
+    assert.match(render(), /Video quality/)
+    assert.match(render(), />1080p</)
 
     ui.useJobsStore.setState({
       jobs: {

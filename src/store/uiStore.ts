@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { logAction } from '@/lib/logger'
-import type { SyncQuality } from '@/lib/format'
+import { parseVideoQuality, type SyncQuality, type VideoQuality } from '@/lib/format'
 import { clampTimelinePps } from '@/lib/timelineZoom'
 import {
   DOCK_STORAGE_KEY,
@@ -71,6 +71,7 @@ export interface UiStoreState {
   layoutApplyNonce: number
   panelFocusRequest: PanelFocusRequest | null
   syncQuality: SyncQuality
+  videoQuality: VideoQuality
   karaokePreview: boolean
   holdTPreview: HoldTPreview | null
   newProjectOpen: boolean
@@ -98,6 +99,7 @@ export interface UiStoreState {
   resetLayout: () => void
   focusPanel: (id: StudioPanelId) => void
   setSyncQuality: (quality: SyncQuality) => void
+  setVideoQuality: (quality: VideoQuality) => void
   toggleKaraokePreview: () => void
   setHoldTPreview: (preview: HoldTPreview | null) => void
   setNewProjectOpen: (open: boolean) => void
@@ -116,6 +118,16 @@ export interface UiStoreState {
   closeContextMenu: () => void
 }
 
+const VIDEO_QUALITY_KEY = 'tunetext.videoQuality.v1'
+
+function readVideoQuality(): VideoQuality {
+  try {
+    return parseVideoQuality(localStorage.getItem(VIDEO_QUALITY_KEY))
+  } catch {
+    return parseVideoQuality(null)
+  }
+}
+
 export const useUiStore = create<UiStoreState>((set) => ({
   view: 'home',
   activeTool: 'select',
@@ -126,6 +138,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   layoutApplyNonce: 0,
   panelFocusRequest: null,
   syncQuality: 'balanced',
+  videoQuality: readVideoQuality(),
   karaokePreview: true,
   holdTPreview: null,
 
@@ -196,6 +209,16 @@ export const useUiStore = create<UiStoreState>((set) => ({
     const nonce = nextPanelFocusNonce++
     logAction('ui.action', 'focusPanel', { id })
     set({ panelFocusRequest: { id, nonce } })
+  },
+
+  setVideoQuality: (videoQuality) => {
+    logAction('ui.action', 'setVideoQuality', { quality: videoQuality })
+    set({ videoQuality })
+    try {
+      localStorage.setItem(VIDEO_QUALITY_KEY, videoQuality)
+    } catch {
+      // Without storage the choice lasts until the app closes.
+    }
   },
 
   setSyncQuality: (syncQuality) => {

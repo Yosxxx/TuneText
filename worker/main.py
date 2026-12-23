@@ -77,10 +77,22 @@ def ensure_ffmpeg() -> str | None:
     return str(Path(ff).resolve().parent) if ff else None
 
 
+def picture_options(max_height: int | None) -> dict[str, Any]:
+    """Best sound, with the picture at `max_height` or the nearest there is (None: the best).
+
+    `res` is the short side, so upright videos follow the same choice.
+    """
+    options: dict[str, Any] = {"format": "bv*+ba/b"}
+    if max_height:
+        options["format_sort"] = [f"res:{int(max_height)}"]
+    return options
+
+
 def download_url(
     url: str,
     out_dir: Path,
     req_id: str,
+    max_height: int | None = None,
 ) -> dict[str, Any]:
     """Download video/audio URL with yt-dlp and YouTube 403 player-client fallbacks."""
     import yt_dlp
@@ -115,7 +127,7 @@ def download_url(
     ffmpeg_dir = ensure_ffmpeg()
 
     base_opts: dict[str, Any] = {
-        "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
+        **picture_options(max_height),
         "merge_output_format": "mp4",
         "outtmpl": str(out_dir / "source_download.%(ext)s"),
         "quiet": True,
@@ -303,7 +315,12 @@ def main() -> None:
             elif cmd == "download":
                 url = str(req["url"])
                 out_dir = Path(req["out_dir"])
-                data = download_url(url=url, out_dir=out_dir, req_id=req_id)
+                data = download_url(
+                    url=url,
+                    out_dir=out_dir,
+                    req_id=req_id,
+                    max_height=req.get("max_height"),
+                )
                 emit({"id": req_id, "type": "result", "data": data})
 
             elif cmd == "shutdown":
