@@ -64,14 +64,15 @@ describe('sync quality', () => {
 
 describe('getAiStatus', () => {
   const engine = (state: string) => ({ state }) as unknown as EngineStatus
-  const setupJob = { id: 's', kind: 'setup', status: 'running' } as unknown as JobInfo
+  const running = (kind: string) => ({ s: { id: 's', kind, status: 'running' } as unknown as JobInfo })
 
-  it('reduces every engine state to ready, working or setup', () => {
+  it('is working only while an AI job runs, not after a song download', () => {
     assert.equal(getAiStatus(engine('unconfigured'), {}), 'setup')
     assert.equal(getAiStatus(engine('idle'), {}), 'ready')
-    assert.equal(getAiStatus(engine('busy'), {}), 'working')
-    assert.equal(getAiStatus(engine('loading'), {}), 'working')
-    assert.equal(getAiStatus(engine('unconfigured'), { s: setupJob }), 'working')
+    assert.equal(getAiStatus(engine('loading'), {}), 'ready')
+    assert.equal(getAiStatus(engine('loading'), running('download')), 'ready')
+    assert.equal(getAiStatus(engine('busy'), running('sync')), 'working')
+    assert.equal(getAiStatus(engine('unconfigured'), running('setup')), 'working')
   })
 })
 
