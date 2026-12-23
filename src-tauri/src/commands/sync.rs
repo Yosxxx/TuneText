@@ -1,6 +1,7 @@
 use crate::core::ffmpeg;
 use crate::core::jobs::{EngineStatus, JobInfo};
-use crate::core::lyricsfile::{Line, LyricsDoc, LyricsMetadata, Word};
+use crate::core::logger;
+use crate::core::lyricsfile::{Line, LyricsDoc, LyricsMetadata, SongMeta, Word};
 use crate::core::projects::{MediaMode, SaveProjectParams, WorkspaceStore};
 use crate::core::waveform;
 use crate::state::AppState;
@@ -49,6 +50,97 @@ struct WorkerAlignedLine {
     end_ms: u64,
     #[serde(default)]
     words: Vec<WorkerAlignedWord>,
+}
+
+fn collect_non_empty_range(lines: &[Line], first: usize, last: usize) -> Vec<(usize, String)> {
+    if lines.is_empty() || first >= lines.len() {
+        return Vec::new();
+    }
+    let end = last.min(lines.len() - 1);
+    if first > end {
+        return Vec::new();
+    }
+    (first..=end)
+        .filter_map(|orig_idx| {
+            let trimmed = lines[orig_idx].text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some((orig_idx, trimmed.to_string()))
+            }
+        })
+        .collect()
+}
+
+fn merge_aligned_lines(
+    existing: &[Line],
+    indexed: &[(usize, String)],
+    aligned: Vec<Line>,
+    offset_ms: u64,
+) -> Result<Vec<Line>, String> {
+    if aligned.len() != indexed.len() {
+        return Err(format!(
+            "Aligner returned {} line(s) for {} non-empty lyric line(s)",
+            aligned.len(),
+            indexed.len()
+        ));
+    }
+
+    let mut merged = existing.to_vec();
+    for ((orig_idx, _), mut new_ln) in indexed.iter().zip(aligned.into_iter()) {
+        if offset_ms > 0 {
+            new_ln.start_ms = new_ln.start_ms.saturating_add(offset_ms);
+            new_ln.end_ms = new_ln.end_ms.saturating_add(offset_ms);
+            if let Some(ref mut ws) = new_ln.words {
+                for w in ws.iter_mut() {
+                    w.start_ms = w.start_ms.saturating_add(offset_ms);
+                }
+            }
+        }
+        new_ln.role = merged[*orig_idx].role.clone();
+        merged[*orig_idx] = new_ln;
+    }
+    Ok(merged)
+}
+
+fn apply_ytdlp_metadata_backfill(meta: &mut SongMeta, data: &serde_json::Value) -> bool {
+    let mut changed = false;
+    let title_is_blank_or_placeholder = meta.title.trim().is_empty()
+        || meta.title.trim().eq_ignore_ascii_case("Untitled Project");
+    if title_is_blank_or_placeholder {
+        if let Some(t) = data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            meta.title = t.to_string();
+            changed = true;
+        }
+    }
+    if meta.artist.trim().is_empty() {
+        if let Some(a) = data
+            .get("artist")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            meta.artist = a.to_string();
+            changed = true;
+        }
+    }
+    if meta.album.trim().is_empty() {
+        if let Some(al) = data
+            .get("album")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            meta.album = al.to_string();
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn parse_aligned_lines(data: &serde_json::Value) -> Result<Vec<Line>, String> {
@@ -351,6 +443,11 @@ pub fn run_auto_sync(
         .ok_or_else(|| "Import lyrics first before running Auto-Sync.".to_string())?;
     let project_dir = store.project_dir(&params.project_id)?;
 
+    let indexed_lines = collect_non_empty_range(&existing_doc.lines, 0, existing_doc.lines.len() - 1);
+    if indexed_lines.is_empty() {
+        return Err("Import non-empty lyrics first before running Auto-Sync.".to_string());
+    }
+
     let (job, cancel) = state.jobs.create_job(
         "sync",
         &params.project_id,
@@ -375,6 +472,19 @@ pub fn run_auto_sync(
         });
     let device = params.device.unwrap_or_else(|| "auto".to_string());
     let project_id = params.project_id.clone();
+
+    logger::log_event(
+        "INFO",
+        "sync",
+        &format!(
+            "auto-sync started project={} lines={} model={} lang={} device={}",
+            project_id,
+            indexed_lines.len(),
+            model,
+            language,
+            device
+        ),
+    );
 
     tauri::async_runtime::spawn(async move {
         let work_dir = project_dir.join("work");
@@ -466,12 +576,7 @@ pub fn run_auto_sync(
         }
 
         // Step 3: Forced alignment via warm faster-whisper / stable-ts
-        let line_texts: Vec<String> = existing_doc
-            .lines
-            .iter()
-            .map(|l| l.text.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .collect();
+        let line_texts: Vec<String> = indexed_lines.iter().map(|(_, t)| t.clone()).collect();
 
         jobs.update_progress(
             &job_id,
@@ -515,21 +620,25 @@ pub fn run_auto_sync(
             }
         };
 
-        // Step 4: Write .prealign.bak, preserve existing ad-lib roles, save doc & build vocals peaks
+        // Step 4: Write .prealign.bak, preserve existing ad-lib roles by original line index, save doc & build vocals peaks
         jobs.update_progress(&job_id, Some("Step 4/4: Saving aligned lyrics…"), Some(0.92), None, Some(&app_handle));
-        let mut aligned_lines = match parse_aligned_lines(&align_data) {
+        let parsed_aligned = match parse_aligned_lines(&align_data) {
             Ok(l) => l,
             Err(e) => {
+                logger::log_event("ERROR", "sync", &format!("auto-sync parse error project={project_id}: {e}"));
                 jobs.fail_job(&job_id, e, Some(&app_handle));
                 return;
             }
         };
 
-        if aligned_lines.len() == existing_doc.lines.len() {
-            for (new_ln, old_ln) in aligned_lines.iter_mut().zip(existing_doc.lines.iter()) {
-                new_ln.role = old_ln.role.clone();
+        let aligned_lines = match merge_aligned_lines(&existing_doc.lines, &indexed_lines, parsed_aligned, 0) {
+            Ok(l) => l,
+            Err(e) => {
+                logger::log_event("ERROR", "sync", &format!("auto-sync merge error project={project_id}: {e}"));
+                jobs.fail_job(&job_id, e, Some(&app_handle));
+                return;
             }
-        }
+        };
 
         let lyrics_path = project_dir.join("lyrics.lyricsfile.yaml");
         if lyrics_path.is_file() {
@@ -597,6 +706,7 @@ pub fn run_auto_sync(
             })),
             Some(&app_handle),
         );
+        logger::log_event("INFO", "sync", &format!("auto-sync finished project={project_id}"));
     });
 
     Ok(job)
@@ -637,6 +747,11 @@ pub fn run_resync_range(
         ));
     }
 
+    let indexed_range = collect_non_empty_range(&existing_doc.lines, first, last);
+    if indexed_range.is_empty() {
+        return Err("Selected line range has no non-empty lyric lines to re-sync.".to_string());
+    }
+
     let project_dir = store.project_dir(&params.project_id)?;
     let (job, cancel) = state.jobs.create_job(
         "resync",
@@ -663,6 +778,20 @@ pub fn run_resync_range(
         });
     let device = params.device.unwrap_or_else(|| "auto".to_string());
     let project_id = params.project_id.clone();
+
+    logger::log_event(
+        "INFO",
+        "sync",
+        &format!(
+            "resync-range started project={} range={}..={} non_empty={} model={} lang={}",
+            project_id,
+            first + 1,
+            last + 1,
+            indexed_range.len(),
+            model,
+            language
+        ),
+    );
 
     tauri::async_runtime::spawn(async move {
         let work_dir = project_dir.join("work");
@@ -766,10 +895,7 @@ pub fn run_resync_range(
             return;
         }
 
-        let target_texts: Vec<String> = lines[first..=last]
-            .iter()
-            .map(|l| l.text.trim().to_string())
-            .collect();
+        let target_texts: Vec<String> = indexed_range.iter().map(|(_, t)| t.clone()).collect();
 
         jobs.update_progress(
             &job_id,
@@ -816,25 +942,29 @@ pub fn run_resync_range(
             }
         };
 
-        let mut spliced = match parse_aligned_lines(&align_data) {
+        let parsed_spliced = match parse_aligned_lines(&align_data) {
             Ok(l) => l,
             Err(e) => {
+                logger::log_event("ERROR", "sync", &format!("resync-range parse error project={project_id}: {e}"));
                 jobs.fail_job(&job_id, e, Some(&app_handle));
                 return;
             }
         };
 
-        // Shift aligned timestamps back by window_start and preserve existing roles
-        for (offset, ln) in spliced.iter_mut().enumerate() {
-            ln.start_ms = ln.start_ms.saturating_add(window_start);
-            ln.end_ms = ln.end_ms.saturating_add(window_start);
-            if let Some(ref mut ws) = ln.words {
-                for w in ws.iter_mut() {
-                    w.start_ms = w.start_ms.saturating_add(window_start);
-                }
+        // Shift aligned timestamps back by window_start and splice by original non-empty line index
+        let merged_lines = match merge_aligned_lines(
+            &existing_doc.lines,
+            &indexed_range,
+            parsed_spliced,
+            window_start,
+        ) {
+            Ok(l) => l,
+            Err(e) => {
+                logger::log_event("ERROR", "sync", &format!("resync-range merge error project={project_id}: {e}"));
+                jobs.fail_job(&job_id, e, Some(&app_handle));
+                return;
             }
-            ln.role = existing_doc.lines[first + offset].role.clone();
-        }
+        };
 
         let lyrics_path = project_dir.join("lyrics.lyricsfile.yaml");
         if lyrics_path.is_file() {
@@ -842,9 +972,7 @@ pub fn run_resync_range(
         }
 
         let mut updated_doc = existing_doc.clone();
-        for (offset, ln) in spliced.into_iter().enumerate() {
-            updated_doc.lines[first + offset] = ln;
-        }
+        updated_doc.lines = merged_lines;
 
         let store_save = match WorkspaceStore::new(&workspace_dir) {
             Ok(s) => s,
@@ -879,6 +1007,11 @@ pub fn run_resync_range(
                 "vram_mb": align_data.get("vram_mb"),
             })),
             Some(&app_handle),
+        );
+        logger::log_event(
+            "INFO",
+            "sync",
+            &format!("resync-range finished project={project_id} range={}..={}", first + 1, last + 1),
         );
     });
 
@@ -917,6 +1050,12 @@ pub fn download_media_url(
     let app_handle = app.clone();
     let workspace_dir = settings.workspace_dir.clone();
 
+    logger::log_event(
+        "INFO",
+        "download",
+        &format!("yt-dlp download started project={} url={}", project_id, trimmed),
+    );
+
     tauri::async_runtime::spawn(async move {
         let dl_dir = project_dir.join("work").join("downloads");
         let payload = json!({
@@ -944,7 +1083,9 @@ pub fn download_media_url(
         let data = match dl_res {
             Ok(d) => d,
             Err(e) => {
+                let _ = std::fs::remove_dir_all(&dl_dir);
                 if e != "Cancelled" {
+                    logger::log_event("ERROR", "download", &format!("yt-dlp download failed project={project_id}: {e}"));
                     jobs.fail_job(&job_id, e, Some(&app_handle));
                 }
                 return;
@@ -952,6 +1093,8 @@ pub fn download_media_url(
         };
 
         let Some(file_path_str) = data.get("file_path").and_then(|v| v.as_str()) else {
+            let _ = std::fs::remove_dir_all(&dl_dir);
+            logger::log_event("ERROR", "download", &format!("yt-dlp returned no file_path project={project_id}"));
             jobs.fail_job(&job_id, "Downloader did not return a file path", Some(&app_handle));
             return;
         };
@@ -961,31 +1104,199 @@ pub fn download_media_url(
         let pid_c = project_id.clone();
         let ws_c = workspace_dir.clone();
         let fp_c = file_path.clone();
+        let dl_dir_c = dl_dir.clone();
+        let data_c = data.clone();
         let attach_res = tokio::task::spawn_blocking(move || {
             let s = WorkspaceStore::new(&ws_c)?;
-            let proj = s.attach_media(&pid_c, &fp_c, MediaMode::Copied)?;
-            let _ = std::fs::remove_file(&fp_c);
+            let mut proj = s.attach_media(&pid_c, &fp_c, MediaMode::Copied)?;
+            let _ = std::fs::remove_dir_all(&dl_dir_c);
+            if apply_ytdlp_metadata_backfill(&mut proj.meta, &data_c) {
+                proj = s.save_project(SaveProjectParams {
+                    project_id: pid_c,
+                    doc: None,
+                    meta: Some(proj.meta.clone()),
+                    sequence: None,
+                    karaoke_style: None,
+                    synced: None,
+                    reason: None,
+                })?;
+            }
             Ok::<_, String>(proj)
         })
         .await;
 
         match attach_res {
             Ok(Ok(proj)) => {
+                logger::log_event(
+                    "INFO",
+                    "download",
+                    &format!(
+                        "yt-dlp download finished project={} title={}",
+                        project_id, proj.meta.title
+                    ),
+                );
                 jobs.finish_job(
                     &job_id,
                     Some(json!({
                         "project_id": project_id,
-                        "title": data.get("title"),
-                        "artist": data.get("artist"),
+                        "title": proj.meta.title,
+                        "artist": proj.meta.artist,
                         "duration_ms": proj.media.as_ref().map(|m| m.duration_ms).unwrap_or(0),
                     })),
                     Some(&app_handle),
                 );
             }
-            Ok(Err(e)) => jobs.fail_job(&job_id, e, Some(&app_handle)),
-            Err(e) => jobs.fail_job(&job_id, format!("Attach media panicked: {e}"), Some(&app_handle)),
+            Ok(Err(e)) => {
+                let _ = std::fs::remove_dir_all(&dl_dir);
+                logger::log_event("ERROR", "download", &format!("attach downloaded media failed project={project_id}: {e}"));
+                jobs.fail_job(&job_id, e, Some(&app_handle));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dl_dir);
+                logger::log_event("ERROR", "download", &format!("attach downloaded media panicked project={project_id}: {e}"));
+                jobs.fail_job(&job_id, format!("Attach media panicked: {e}"), Some(&app_handle));
+            }
         }
     });
 
     Ok(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_line(text: &str, start_ms: u64, end_ms: u64, role: Option<&str>) -> Line {
+        Line {
+            text: text.to_string(),
+            start_ms,
+            end_ms,
+            role: role.map(|r| r.to_string()),
+            words: None,
+        }
+    }
+
+    fn mk_aligned(text: &str, start_ms: u64, end_ms: u64) -> Line {
+        Line {
+            text: text.to_string(),
+            start_ms,
+            end_ms,
+            role: None,
+            words: Some(vec![Word {
+                text: text.to_string(),
+                start_ms,
+                end_ms: None,
+                parked: None,
+            }]),
+        }
+    }
+
+    #[test]
+    fn auto_sync_preserves_bg_roles_with_blank_lines() {
+        let existing = vec![
+            mk_line("Lead one", 0, 1000, None),
+            mk_line("   ", 1000, 1500, None),
+            mk_line("(Ooh yeah)", 1500, 2500, Some("bg")),
+            mk_line("", 2500, 3000, None),
+            mk_line("Lead two", 3000, 4000, None),
+        ];
+
+        let indexed = collect_non_empty_range(&existing, 0, existing.len() - 1);
+        assert_eq!(
+            indexed,
+            vec![
+                (0, "Lead one".to_string()),
+                (2, "(Ooh yeah)".to_string()),
+                (4, "Lead two".to_string()),
+            ]
+        );
+
+        let aligned = vec![
+            mk_aligned("Lead one", 120, 980),
+            mk_aligned("(Ooh yeah)", 1520, 2480),
+            mk_aligned("Lead two", 3100, 3950),
+        ];
+
+        let merged = merge_aligned_lines(&existing, &indexed, aligned, 0).unwrap();
+        assert_eq!(merged.len(), 5);
+        assert_eq!(merged[0].role, None);
+        assert_eq!(merged[0].start_ms, 120);
+        assert_eq!(merged[1].text, "   ");
+        assert_eq!(merged[1].start_ms, 1000);
+        assert_eq!(merged[2].role.as_deref(), Some("bg"));
+        assert_eq!(merged[2].start_ms, 1520);
+        assert_eq!(merged[3].text, "");
+        assert_eq!(merged[4].role, None);
+        assert_eq!(merged[4].start_ms, 3100);
+    }
+
+    #[test]
+    fn resync_range_preserves_bg_roles_and_offsets_with_blank_lines() {
+        let existing = vec![
+            mk_line("Before", 500, 1000, None),
+            mk_line("Target one", 2000, 3000, None),
+            mk_line("", 3000, 3500, None),
+            mk_line("(Backing line)", 3500, 4500, Some("bg")),
+            mk_line("After", 5000, 6000, Some("bg")),
+        ];
+
+        let indexed = collect_non_empty_range(&existing, 1, 3);
+        assert_eq!(
+            indexed,
+            vec![
+                (1, "Target one".to_string()),
+                (3, "(Backing line)".to_string()),
+            ]
+        );
+
+        let aligned = vec![
+            mk_aligned("Target one", 200, 1100),
+            mk_aligned("(Backing line)", 1600, 2600),
+        ];
+
+        let merged = merge_aligned_lines(&existing, &indexed, aligned, 2000).unwrap();
+        assert_eq!(merged[0], existing[0]);
+        assert_eq!(merged[1].start_ms, 2200);
+        assert_eq!(merged[1].end_ms, 3100);
+        assert_eq!(merged[1].role, None);
+        assert_eq!(merged[2], existing[2]);
+        assert_eq!(merged[3].start_ms, 3600);
+        assert_eq!(merged[3].end_ms, 4600);
+        assert_eq!(merged[3].words.as_ref().unwrap()[0].start_ms, 3600);
+        assert_eq!(merged[3].role.as_deref(), Some("bg"));
+        assert_eq!(merged[4], existing[4]);
+    }
+
+    #[test]
+    fn merge_aligned_lines_errors_on_count_mismatch() {
+        let existing = vec![mk_line("Only line", 0, 1000, Some("bg"))];
+        let indexed = collect_non_empty_range(&existing, 0, 0);
+        let err = merge_aligned_lines(&existing, &indexed, Vec::new(), 0).unwrap_err();
+        assert!(err.contains("Aligner returned 0"));
+    }
+
+    #[test]
+    fn ytdlp_metadata_backfill_handles_blank_and_placeholder_fields() {
+        let mut meta = SongMeta {
+            title: "Untitled Project".to_string(),
+            artist: "   ".to_string(),
+            album: "".to_string(),
+            language: "en".to_string(),
+        };
+        let payload = json!({
+            "title": "Midnight City",
+            "artist": "M83",
+            "album": "Hurry Up, We're Dreaming"
+        });
+        assert!(apply_ytdlp_metadata_backfill(&mut meta, &payload));
+        assert_eq!(meta.title, "Midnight City");
+        assert_eq!(meta.artist, "M83");
+        assert_eq!(meta.album, "Hurry Up, We're Dreaming");
+
+        // Existing non-placeholder metadata is preserved
+        let payload2 = json!({ "title": "Other", "artist": "Other Artist" });
+        assert!(!apply_ytdlp_metadata_backfill(&mut meta, &payload2));
+        assert_eq!(meta.title, "Midnight City");
+        assert_eq!(meta.artist, "M83");
+    }
 }

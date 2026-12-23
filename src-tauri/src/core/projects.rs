@@ -835,6 +835,7 @@ impl WorkspaceStore {
 
         let dir = self.project_dir(pid)?;
         let mut proj = self.read_project(pid)?;
+        let had_media = proj.media.is_some();
         let extracted = tags::extract_tags(source_path)?;
 
         let (stored_path, resolved_path) = match mode {
@@ -860,6 +861,16 @@ impl WorkspaceStore {
         };
 
         let (file_size, file_mtime_ms) = file_size_and_mtime(&resolved_path)?;
+
+        if had_media {
+            let work_dir = dir.join("work");
+            let _ = std::fs::remove_file(work_dir.join("source.wav"));
+            let _ = std::fs::remove_file(work_dir.join("audio.peaks.bin"));
+            let _ = std::fs::remove_file(work_dir.join("audio.peaks.bin.meta.json"));
+            let _ = std::fs::remove_file(work_dir.join("vocals.peaks.bin"));
+            let _ = std::fs::remove_file(work_dir.join("vocals.peaks.bin.meta.json"));
+            let _ = std::fs::remove_dir_all(work_dir.join("separated"));
+        }
 
         let cover_dest = dir.join("work").join("cover.jpg");
         let cover_art = match tags::extract_cover_art(&resolved_path, &cover_dest) {
@@ -1438,5 +1449,56 @@ mod tests {
             serde_json::from_str::<AutosaveMode>("\"change\"").unwrap(),
             AutosaveMode::Mode("change".to_string())
         );
+    }
+
+    #[test]
+    fn attach_media_clears_stale_work_cache_when_replacing_media() {
+        let ws_dir = tempdir().unwrap();
+        let media_dir = tempdir().unwrap();
+        let first_track = media_dir.path().join("first.mp3");
+        let second_track = media_dir.path().join("second.mp3");
+        std::fs::write(&first_track, b"first audio bytes").unwrap();
+        std::fs::write(&second_track, b"second audio bytes").unwrap();
+
+        let store = WorkspaceStore::new(ws_dir.path()).unwrap();
+        let bundle = store
+            .create_project(
+                CreateProjectParams {
+                    name: "Cache Test".to_string(),
+                    meta: PartialSongMeta::default(),
+                    media_path: Some(first_track.to_string_lossy().to_string()),
+                    media_mode: Some(MediaMode::Linked),
+                },
+                0,
+            )
+            .unwrap();
+        let pid = bundle.project.id;
+        let work_dir = store.project_dir(&pid).unwrap().join("work");
+
+        // Populate stale work cache artifacts from the first track
+        std::fs::create_dir_all(work_dir.join("separated").join("htdemucs")).unwrap();
+        std::fs::write(work_dir.join("source.wav"), b"old wav").unwrap();
+        std::fs::write(work_dir.join("audio.peaks.bin"), b"old audio peaks").unwrap();
+        std::fs::write(work_dir.join("audio.peaks.bin.meta.json"), b"{}").unwrap();
+        std::fs::write(work_dir.join("vocals.peaks.bin"), b"old vocals peaks").unwrap();
+        std::fs::write(work_dir.join("vocals.peaks.bin.meta.json"), b"{}").unwrap();
+        std::fs::write(
+            work_dir.join("separated").join("htdemucs").join("vocals.wav"),
+            b"old separated vocals",
+        )
+        .unwrap();
+
+        // Replace media on project that already had media
+        let updated = store
+            .attach_media(&pid, &second_track, MediaMode::Linked)
+            .unwrap();
+        assert!(updated.media.unwrap().path.ends_with("second.mp3"));
+
+        assert!(!work_dir.join("source.wav").exists());
+        assert!(!work_dir.join("audio.peaks.bin").exists());
+        assert!(!work_dir.join("audio.peaks.bin.meta.json").exists());
+        assert!(!work_dir.join("vocals.peaks.bin").exists());
+        assert!(!work_dir.join("vocals.peaks.bin.meta.json").exists());
+        assert!(!work_dir.join("separated").exists());
     }
 }

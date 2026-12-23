@@ -1,3 +1,4 @@
+use crate::core::logger;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,6 +106,15 @@ impl JobManager {
             guard.insert(id, managed);
         }
 
+        logger::log_event(
+            "INFO",
+            "job",
+            &format!(
+                "created id={} kind={} project={} step={}",
+                info.id, info.kind, info.project_id, info.step
+            ),
+        );
+
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &info);
         }
@@ -155,7 +165,7 @@ impl JobManager {
         result: Option<serde_json::Value>,
         app: Option<&AppHandle>,
     ) {
-        let updated = {
+        let (updated, transitioned) = {
             let Ok(mut guard) = self.jobs.write() else {
                 return;
             };
@@ -163,13 +173,26 @@ impl JobManager {
                 return;
             };
             job.info.elapsed_sec = job.started_at.elapsed().as_secs_f64();
+            let mut transitioned = false;
             if job.info.status == JobStatus::Running {
                 job.info.status = JobStatus::Done;
                 job.info.progress = 1.0;
                 job.info.result = result;
+                transitioned = true;
             }
-            job.info.clone()
+            (job.info.clone(), transitioned)
         };
+
+        if transitioned {
+            logger::log_event(
+                "INFO",
+                "job",
+                &format!(
+                    "done id={} kind={} project={} elapsed={:.2}s",
+                    updated.id, updated.kind, updated.project_id, updated.elapsed_sec
+                ),
+            );
+        }
 
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &updated);
@@ -177,7 +200,7 @@ impl JobManager {
     }
 
     pub fn fail_job(&self, job_id: &str, error: impl Into<String>, app: Option<&AppHandle>) {
-        let updated = {
+        let (updated, transitioned) = {
             let Ok(mut guard) = self.jobs.write() else {
                 return;
             };
@@ -185,12 +208,28 @@ impl JobManager {
                 return;
             };
             job.info.elapsed_sec = job.started_at.elapsed().as_secs_f64();
+            let mut transitioned = false;
             if job.info.status == JobStatus::Running {
                 job.info.status = JobStatus::Error;
                 job.info.error = Some(error.into());
+                transitioned = true;
             }
-            job.info.clone()
+            (job.info.clone(), transitioned)
         };
+
+        if transitioned {
+            logger::log_event(
+                "ERROR",
+                "job",
+                &format!(
+                    "error id={} kind={} project={} err={}",
+                    updated.id,
+                    updated.kind,
+                    updated.project_id,
+                    updated.error.as_deref().unwrap_or("")
+                ),
+            );
+        }
 
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &updated);
@@ -198,7 +237,7 @@ impl JobManager {
     }
 
     pub fn cancel_job(&self, job_id: &str, app: Option<&AppHandle>) -> Result<(), String> {
-        let updated = {
+        let (updated, transitioned) = {
             let Ok(mut guard) = self.jobs.write() else {
                 return Err("Job manager lock poisoned".to_string());
             };
@@ -207,12 +246,25 @@ impl JobManager {
             };
             job.cancelled.store(true, Ordering::SeqCst);
             job.info.elapsed_sec = job.started_at.elapsed().as_secs_f64();
+            let mut transitioned = false;
             if job.info.status == JobStatus::Running {
                 job.info.status = JobStatus::Cancelled;
                 job.info.step = "Cancelled".to_string();
+                transitioned = true;
             }
-            job.info.clone()
+            (job.info.clone(), transitioned)
         };
+
+        if transitioned {
+            logger::log_event(
+                "WARN",
+                "job",
+                &format!(
+                    "cancelled id={} kind={} project={}",
+                    updated.id, updated.kind, updated.project_id
+                ),
+            );
+        }
 
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &updated);

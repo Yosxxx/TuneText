@@ -7,8 +7,11 @@ tqdm, yt-dlp) are redirected to stderr so the RPC framing never breaks.
 from __future__ import annotations
 
 import contextlib
+import glob
 import importlib.util
 import json
+import os
+import shutil
 import sys
 import traceback
 from pathlib import Path
@@ -42,6 +45,36 @@ def has_pkg(name: str) -> bool:
         return importlib.util.find_spec(name) is not None
     except Exception:
         return False
+
+
+def ensure_ffmpeg() -> str | None:
+    """Make ffmpeg/ffprobe findable on PATH (including WinGet Gyan.FFmpeg packages)."""
+    ff = shutil.which("ffmpeg")
+    fp = shutil.which("ffprobe")
+    if ff and fp:
+        return str(Path(ff).resolve().parent)
+
+    local_appdata = os.environ.get("LOCALAPPDATA", "")
+    if local_appdata:
+        winget_packages = os.path.join(local_appdata, "Microsoft", "WinGet", "Packages")
+        candidates = glob.glob(os.path.join(winget_packages, "Gyan.FFmpeg*", "*", "bin"))
+        if not candidates:
+            candidates = glob.glob(os.path.join(winget_packages, "Gyan.FFmpeg*", "bin"))
+        for candidate in sorted(candidates):
+            cand_path = Path(candidate)
+            has_ff = (cand_path / "ffmpeg.exe").is_file() or (cand_path / "ffmpeg").is_file()
+            has_fp = (cand_path / "ffprobe.exe").is_file() or (cand_path / "ffprobe").is_file()
+            if has_ff and has_fp:
+                current_path = os.environ.get("PATH", "")
+                path_parts = current_path.split(os.pathsep) if current_path else []
+                if str(cand_path) not in path_parts:
+                    os.environ["PATH"] = (
+                        str(cand_path) + (os.pathsep + current_path if current_path else "")
+                    )
+                return str(cand_path)
+
+    ff = shutil.which("ffmpeg")
+    return str(Path(ff).resolve().parent) if ff else None
 
 
 def download_url(
@@ -79,6 +112,8 @@ def download_url(
                 }
             )
 
+    ffmpeg_dir = ensure_ffmpeg()
+
     base_opts: dict[str, Any] = {
         "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
         "merge_output_format": "mp4",
@@ -93,6 +128,8 @@ def download_url(
         "http_chunk_size": 10 * 1024 * 1024,
         "progress_hooks": [progress_hook],
     }
+    if ffmpeg_dir:
+        base_opts["ffmpeg_location"] = ffmpeg_dir
 
     last_err: Exception | None = None
     info: dict[str, Any] | None = None
@@ -148,8 +185,9 @@ def download_url(
 
 
 def main() -> None:
+    ensure_ffmpeg()
     aligner = WarmAligner()
-    emit({"type": "ready", "pid": __import__("os").getpid()})
+    emit({"type": "ready", "pid": os.getpid()})
 
     for raw_line in sys.stdin:
         line = raw_line.strip()
@@ -186,6 +224,7 @@ def main() -> None:
                 )
 
             elif cmd == "separate":
+                ensure_ffmpeg()
                 # Release any warm aligner model before running Demucs on 6 GB GPUs
                 if aligner.is_warm():
                     aligner.unload()
@@ -225,6 +264,7 @@ def main() -> None:
                 )
 
             elif cmd == "align":
+                ensure_ffmpeg()
                 audio_path = Path(req["audio_path"])
                 lines_in = req.get("lines") or []
                 language = str(req.get("language") or "en")
