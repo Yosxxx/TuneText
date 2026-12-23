@@ -106,3 +106,77 @@ export function separateBackgroundVocals(doc: LyricsDoc): LyricsDoc {
 export function separateAddedLyrics(doc: LyricsDoc): LyricsDoc {
   return doc.lines.some((l) => l.role === 'bg') ? doc : separateBackgroundVocals(doc)
 }
+
+function withBrackets(line: Line): Line {
+  const { role: _role, _shares_line: _shares, ...plain } = line
+  if (line.role !== 'bg' || /[(（]/.test(line.text)) return plain
+  const words = line.words?.map((w, i, all) => {
+    const open = i === 0 ? '(' : ''
+    return { ...w, text: open + (i === all.length - 1 ? `${w.text.trimEnd()})` : w.text) }
+  })
+  return { ...plain, text: `(${line.text.trim()})`, ...(words ? { words } : {}) }
+}
+
+/** Put two parts back on one line, or return null when their times would run backwards. */
+function joinLines(first: Line, second: Line): Line | null {
+  if (second.start_ms < first.start_ms) return null
+  const joined: Line = {
+    text: `${first.text.trim()} ${second.text.trim()}`,
+    start_ms: first.start_ms,
+    end_ms: Math.max(first.end_ms, second.end_ms),
+  }
+  const a = first.words ?? []
+  const b = second.words ?? []
+  if (a.length === 0 || b.length === 0) return joined
+
+  const last = a[a.length - 1]
+  if (b[0].start_ms < last.start_ms) return null
+  const lastEnd = Math.min(getWordEffectiveEnd(first, a.length - 1), b[0].start_ms)
+  joined.words = [
+    ...a.slice(0, -1),
+    { ...last, text: `${last.text.trimEnd()} `, end_ms: lastEnd },
+    ...b.map((w, i) =>
+      i === b.length - 1 ? { ...w, end_ms: getWordEffectiveEnd(second, i) } : w,
+    ),
+  ]
+  return joined
+}
+
+/**
+ * LRCLIB has no field for background vocals, so they are written in brackets. Ones that came
+ * from a main line go back onto it, unless they are sung over it and the times would run
+ * backwards. Those keep their own line.
+ */
+export function toBracketedLyrics(doc: LyricsDoc): LyricsDoc {
+  const out: Line[] = []
+  let pending: Line | null = null
+  let previousMain = -1
+
+  for (const line of doc.lines) {
+    const plain = withBrackets(line)
+    if (line.role === 'bg') {
+      if (line._shares_line === 'next') {
+        if (pending) out.push(pending)
+        pending = plain
+        continue
+      }
+      const joined =
+        line._shares_line === 'previous' && previousMain !== -1
+          ? joinLines(out[previousMain], plain)
+          : null
+      if (joined) out[previousMain] = joined
+      else out.push(plain)
+      previousMain = -1
+      continue
+    }
+    const joined = pending ? joinLines(pending, plain) : null
+    if (pending && !joined) out.push(pending)
+    pending = null
+    out.push(joined ?? plain)
+    previousMain = out.length - 1
+  }
+  if (pending) out.push(pending)
+
+  out.sort((a, b) => a.start_ms - b.start_ms)
+  return { ...doc, lines: out }
+}

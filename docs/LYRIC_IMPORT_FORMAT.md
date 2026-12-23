@@ -6,11 +6,12 @@ The files TuneText exports, and the exact rules for the files it can open. Peopl
 
 | File | Contents |
 | --- | --- |
-| `.yaml` | Every line and every word, each with `start_ms` and `end_ms`. Background vocals are their own lines with `role: bg` |
+| TuneText `.yaml` | Every line and every word, each with `start_ms` and `end_ms`. Background vocals are their own lines with `role: bg` |
+| LRCLIB `.lyricsfile.yaml` | The same, without `role`. Background vocals are in brackets, see below |
 | `.md` | Song title, then each line with its start and end time |
 | `.txt` | Only the words, one line per row |
 
-In an exported `.yaml` file:
+In a TuneText `.yaml` file:
 
 - Every word has both `start_ms` and `end_ms`. A word ends where the next one starts, unless there is a pause after it. The last word ends with its line.
 - Times are whole milliseconds from the start of the song.
@@ -38,6 +39,8 @@ lines:
     start_ms: 13100
     end_ms: 14200
 ```
+
+**LRCLIB files** have no field for background vocals. A background part that was split from a main line goes back onto that line: `word word word (word word)`. If its words start before the last main word does, the times would run backwards, so it stays on a line of its own. A background line without brackets gets them. Lines are sorted by `start_ms`.
 
 An exported `.yaml` file can be opened again. The rest of this page covers the files you can bring in.
 

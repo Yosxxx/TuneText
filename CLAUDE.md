@@ -43,7 +43,7 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/store/`: `editorStore` (lyrics, undo, `locked`), `projectStore` (load/save, `applyJobResult`), `playbackStore` (clock), `jobsStore`, `uiStore`
 - `src/lib/syncController.ts`: the only place that starts syncs and reacts to finished jobs
 - `src/lib/exportLyrics.ts`: the only place that exports
-- `src/lib/backgroundVocals.ts`: brackets to background lines
+- `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
 - `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
 - `src/lib/tauri.ts`: every backend call
 - `src/engine/timeline/`: canvas timeline. `src/engine/audio/`: Web Audio
@@ -55,8 +55,8 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 
 - Times are integer milliseconds. Words carry their trailing space, so joined words equal `line.text`.
 - Word end = `end_ms`, else the next placed word's start, else the line end (`getWordEffectiveEnd`). Export always writes `end_ms`.
-- Projects and YAML keep background vocals as separate `role: bg` lines.
-- `_shares_line` (`previous`/`next`) marks a background part split from a main line. It is saved but never exported.
+- Projects and TuneText YAML keep background vocals as separate `role: bg` lines. LRCLIB YAML has no such field, so they go in brackets. The format is chosen at export, never per project.
+- `_shares_line` (`previous`/`next`) marks a background part split from a main line, so LRCLIB export can rejoin it. It is saved but never exported.
 - Saving keeps unplaced words as they are. Only export may estimate their times, in the file only, after asking.
 - During a sync the lyrics are locked: every edit path in `editorStore` refuses, and saves are skipped. Playback still works. The result goes in through `replaceDoc`, so Undo restores the old timing.
 - A finished download must not replace lyrics the user edited meanwhile.

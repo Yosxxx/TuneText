@@ -32,6 +32,6 @@ export interface LyricsDoc {
   lines: Line[]
 }
 
-export type ExportFormat = 'yaml' | 'txt' | 'md'
+export type ExportFormat = 'yaml' | 'lrclib' | 'txt' | 'md'
 
 export type ImportLyricsKind = 'yaml' | 'lrc' | 'txt'

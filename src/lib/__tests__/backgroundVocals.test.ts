@@ -1,7 +1,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Line, LyricsDoc, Word } from '../../types/lyrics.ts'
-import { separateAddedLyrics, separateBackgroundVocals } from '../backgroundVocals.ts'
+import {
+  separateAddedLyrics,
+  separateBackgroundVocals,
+  toBracketedLyrics,
+} from '../backgroundVocals.ts'
 
 const METADATA = {
   title: 'T',
@@ -97,5 +101,53 @@ describe('separateBackgroundVocals', () => {
   it('trusts an added file that already marks its background vocals', () => {
     const doc = docOf(timed('(sung by the lead)', 0), timed('(echo)', 2000, { role: 'bg' }))
     assert.equal(separateAddedLyrics(doc), doc)
+  })
+})
+
+describe('toBracketedLyrics (LRCLIB)', () => {
+  it('puts split lines back as they were, and drops the background marks', () => {
+    const original = docOf(
+      timed('one two three (four five)', 1000),
+      timed('(six seven eight)', 4000),
+      timed('(hey) nine ten', 6000),
+    )
+    const out = toBracketedLyrics(separateBackgroundVocals(original))
+    assert.deepEqual(shape(out), original.lines.map((l) => ['main', l.text]))
+    out.lines.forEach((line, i) => {
+      assert.deepEqual([line.start_ms, line.end_ms], [original.lines[i].start_ms, original.lines[i].end_ms])
+      assert.deepEqual(
+        line.words!.map((w) => w.start_ms),
+        original.lines[i].words!.map((w) => w.start_ms),
+      )
+      assert.equal('_shares_line' in line, false)
+    })
+    assertWordsMatchText(out)
+  })
+
+  it('never writes times that run backwards when the parts overlap', () => {
+    const slight = separateBackgroundVocals(docOf(timed('one two (three)', 0)))
+    slight.lines[0].end_ms = 1400 // main word still held while the background starts at 1000
+    const joined = toBracketedLyrics(slight)
+    assert.equal(joined.lines.length, 1)
+    assert.equal(joined.lines[0].words![1].end_ms, 1000)
+
+    const heavy = separateBackgroundVocals(docOf(timed('one two (three)', 0)))
+    heavy.lines[1].start_ms = 200
+    heavy.lines[1].words![0].start_ms = 200
+    assert.deepEqual(shape(toBracketedLyrics(heavy)), [
+      ['main', 'one two'],
+      ['main', '(three)'],
+    ])
+  })
+
+  it('adds brackets to a background line that has none, and sorts by start', () => {
+    const out = toBracketedLyrics(
+      docOf(timed('later line', 5000), timed('ooh yeah', 1000, { role: 'bg' })),
+    )
+    assert.deepEqual(shape(out), [
+      ['main', '(ooh yeah)'],
+      ['main', 'later line'],
+    ])
+    assertWordsMatchText(out)
   })
 })

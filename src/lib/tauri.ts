@@ -92,7 +92,7 @@ export const tauriApi = {
   // Lyrics import / export, LRCLIB.net
   importLyricsText: (projectId: string, kind: ImportLyricsKind, text: string) =>
     tracedInvoke<ProjectBundle>('import_lyrics_text', { projectId, kind, text }),
-  exportLyricsText: (projectId: string, format: ExportFormat, doc: LyricsDoc, savePath: string) =>
+  exportLyricsText: (projectId: string, format: Exclude<ExportFormat, 'lrclib'>, doc: LyricsDoc, savePath: string) =>
     tracedInvoke<void>('export_lyrics_text', { projectId, format, doc, savePath }),
   searchLrclib: (params: {
     query?: string | null

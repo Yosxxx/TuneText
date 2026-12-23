@@ -71,7 +71,8 @@ If you export while words are unplaced, TuneText asks first. You can go to them,
 
 | File | What you get |
 | --- | --- |
-| **.yaml** | Every line and every word with its start and end. Background vocals are separate lines, marked `role: bg` |
+| **TuneText (.yaml)** | Every line and every word with its start and end. Background vocals are separate lines, marked `role: bg` |
+| **LRCLIB (.yaml)** | The same times in the format LRCLIB uses. Background vocals are in brackets, back on their main line where they fit |
 | **.md** | The song title, then each line with its start and end. Easy to read |
 | **.txt** | Only the words |
 
