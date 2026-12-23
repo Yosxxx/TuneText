@@ -4,6 +4,7 @@ import {
   nudgeSelection,
   parkWord,
   stampLineEnd,
+  startHandTiming,
   tapStampWord,
 } from '@/lib/editOps'
 import { soundEngine } from '@/engine/audio/soundEngine'
@@ -274,7 +275,14 @@ export function installStudioShortcuts(): () => void {
         return
       }
 
-      const words = line.words ?? []
+      const startMs = usePlaybackStore.getState().heardMs()
+      if (!line.words || line.words.length === 0) {
+        // Pasted lyrics have no separate words until they are timed.
+        editor.mutateDoc((d) => startHandTiming(d, lineIdx, startMs), {
+          label: 'Start timing line',
+        })
+      }
+      const words = useEditorStore.getState().doc?.lines[lineIdx]?.words ?? []
       const wordIdx =
         editor.selectedWordIdx != null && words[editor.selectedWordIdx]
           ? editor.selectedWordIdx
@@ -285,7 +293,6 @@ export function installStudioShortcuts(): () => void {
       if (wordIdx == null) return
 
       e.preventDefault()
-      const startMs = usePlaybackStore.getState().heardMs()
       activeHold = {
         lineIdx,
         wordIdx,

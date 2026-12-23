@@ -20,7 +20,7 @@ import { retimeLineFromText } from '@/lib/textDiff'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
-import { useProjectStore } from '@/store/projectStore'
+import { createEmptyDocForProject, useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { Line } from '@/types/lyrics'
 
@@ -154,6 +154,8 @@ export function LyricsPanel() {
   )
 
   const handleAddLine = () => {
+    const editor = useEditorStore.getState()
+    if (!editor.doc && activeProject) editor.loadDoc(createEmptyDocForProject(activeProject), true)
     const clockMs = usePlaybackStore.getState().getClockMs()
     const lastEnd = lines.length > 0 ? lines[lines.length - 1].end_ms : clockMs
     const targetStart = Math.max(lastEnd + 200, clockMs)
@@ -211,7 +213,7 @@ export function LyricsPanel() {
       {/* Compact Header Toolbar */}
       <div className="flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-recessed px-2">
         <div className="flex items-center gap-1">
-          <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!doc}>
+          <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!activeProject}>
             <Plus />
             New line
           </Button>

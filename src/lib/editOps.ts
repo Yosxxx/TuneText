@@ -3,6 +3,7 @@ import type { Line, LineRole, LyricsDoc, Word } from '../types/lyrics.ts'
 export const MIN_WORD_MS = 20
 export const MIN_LINE_MS = 50
 export const OVERLAP_TOLERANCE_MS = 20
+const GUESSED_WORD_MS = 350
 
 function roundMs(ms: number): number {
   if (!Number.isFinite(ms)) return 0
@@ -701,13 +702,43 @@ function findNextPlayableTarget(
   }
   for (let li = lineIdx + 1; li < doc.lines.length; li++) {
     const lw = doc.lines[li].words
-    if (!lw || lw.length === 0) continue
+    if (!lw || lw.length === 0) {
+      // Pasted lyrics get their words when T starts timing the line.
+      if (doc.lines[li].text.trim()) return { nextLineIdx: li, nextWordIdx: null }
+      continue
+    }
     const firstPlaced = getNextPlacedWordIndex(lw, -1)
     if (firstPlaced !== -1) {
       return { nextLineIdx: li, nextWordIdx: firstPlaced }
     }
   }
   return { nextLineIdx: null, nextWordIdx: null }
+}
+
+/**
+ * Get a line without word times ready to be timed by hand from `stampMs`. Its words get a guess
+ * that T then corrects one by one. The line before it ends here at the latest.
+ */
+export function startHandTiming(doc: LyricsDoc, lineIdx: number, stampMs: number): LyricsDoc {
+  const line = doc.lines[lineIdx]
+  if (!line || (line.words && line.words.length > 0)) return doc
+  const tokens = tokenizeSimple(line.text)
+  if (tokens.length === 0) return doc
+
+  const start = roundMs(stampMs)
+  const nextDoc = cloneDoc(doc)
+  const target = nextDoc.lines[lineIdx]
+  target.start_ms = start
+  target.end_ms = start + tokens.length * GUESSED_WORD_MS
+  target.words = tokens.map((text, i) => ({ text, start_ms: start + i * GUESSED_WORD_MS }))
+
+  const previous = nextDoc.lines[lineIdx - 1]
+  const lastWord = previous?.words?.filter((w) => !w._parked).at(-1)
+  if (previous && lastWord && lastWord.start_ms < start) {
+    const sungUntil = lastWord.end_ms ?? Math.min(start, lastWord.start_ms + 1000)
+    previous.end_ms = Math.max(lastWord.start_ms + MIN_WORD_MS, Math.min(start, sungUntil))
+  }
+  return nextDoc
 }
 
 export function tapStampWord(
@@ -771,7 +802,12 @@ export function tapStampWord(
     lastPlacedIdx !== -1
       ? (words[lastPlacedIdx].end_ms ?? words[lastPlacedIdx].start_ms + MIN_WORD_MS)
       : clampedStamp + MIN_WORD_MS
-  line.end_ms = Math.max(line.end_ms, line.start_ms + MIN_LINE_MS, minLineEnd)
+  // The last word was marked after the line's guessed end: give it a normal length.
+  const lastWordEnd =
+    lastPlacedIdx === wordIdx && w.end_ms == null && line.end_ms < minLineEnd
+      ? clampedStamp + GUESSED_WORD_MS
+      : 0
+  line.end_ms = Math.max(line.end_ms, line.start_ms + MIN_LINE_MS, minLineEnd, lastWordEnd)
 
   const { nextLineIdx, nextWordIdx } = findNextPlayableTarget(nextDoc, lineIdx, wordIdx)
   return { doc: nextDoc, nextLineIdx, nextWordIdx }

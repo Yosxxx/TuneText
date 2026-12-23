@@ -192,7 +192,7 @@ function resolveBundleDurationMs(bundle: ProjectBundle): number {
   return maxEnd
 }
 
-function createEmptyDocForProject(project: Project): LyricsDoc {
+export function createEmptyDocForProject(project: Project): LyricsDoc {
   return {
     version: '1.0',
     metadata: {

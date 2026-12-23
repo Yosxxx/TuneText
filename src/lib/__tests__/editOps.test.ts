@@ -23,6 +23,7 @@ import {
   interpolateRemainingParkedWords,
   reorderWordInLine,
   moveWordAcrossLines,
+  startHandTiming,
   tapStampWord,
   holdStartStampWord,
   holdEndStampWord,
@@ -426,5 +427,46 @@ describe('stamping, line operations, split/merge, and immutability', () => {
     assert.equal(merged.lines[0].words?.length, 3)
     assert.equal(merged.lines[0].start_ms, split.lines[0].start_ms)
     assert.equal(merged.lines[0].end_ms, split.lines[1].end_ms)
+  })
+})
+
+describe('startHandTiming', () => {
+  const plainDoc = (): LyricsDoc => ({
+    version: '1.0',
+    metadata: { title: '', artist: '', album: '', duration_ms: 60000, instrumental: false, language: 'en' },
+    lines: [
+      { text: 'one two', start_ms: 5000, end_ms: 9000 },
+      { text: 'three four', start_ms: 30000, end_ms: 34000 },
+    ],
+  })
+
+  it('lets pasted lyrics be timed with T, line after line', () => {
+    let doc = startHandTiming(plainDoc(), 0, 1000)
+    assert.deepEqual(doc.lines[0].words!.map((w) => w.start_ms), [1000, 1350])
+
+    const first = tapStampWord(doc, 0, 0, 1000)
+    assert.deepEqual([first.nextLineIdx, first.nextWordIdx], [0, 1])
+    const second = tapStampWord(first.doc, 0, 1, 1500)
+    assert.equal(second.nextLineIdx, 1)
+
+    doc = tapStampWord(startHandTiming(second.doc, 1, 2200), 1, 0, 2200).doc
+    const [a, b] = doc.lines
+    assert.deepEqual(a.words!.map((w) => [w.text, w.start_ms, w._parked]), [
+      ['one ', 1000, undefined],
+      ['two', 1500, undefined],
+    ])
+    assert.deepEqual([a.start_ms, a.end_ms], [1000, 2200])
+    assert.equal(b.start_ms, 2200)
+    assert.ok(b.end_ms < 5000, 'the guessed place at 30 seconds is gone')
+    const last = tapStampWord(doc, 1, 1, 9000).doc.lines[1]
+    assert.equal(last.end_ms, 9350, 'a late last word still gets a normal length')
+  })
+
+  it('does not touch lines that already have words, or empty lines', () => {
+    const timed = startHandTiming(plainDoc(), 0, 1000)
+    assert.equal(startHandTiming(timed, 0, 4000), timed)
+    const empty = plainDoc()
+    empty.lines[0].text = ' '
+    assert.equal(startHandTiming(empty, 0, 1000), empty)
   })
 })

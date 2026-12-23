@@ -602,6 +602,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
     }
     assert.match(html, /aria-pressed="true"[^>]*>Balanced</)
     assert.match(html, /Sync with AI</)
+    assert.match(html, /Time by hand</)
     assert.doesNotMatch(
       readableText(html),
       /whisper|large-v3|turbo|CUDA|VRAM|stem|LRCLIB|Karaoke|Font/i,

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { AudioLines, Download, FileMusic, FileUp, Loader2, Sparkles, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { AudioLines, Download, FileMusic, FileUp, Hand, Loader2, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -136,9 +137,6 @@ function SongSource({ projectId }: { projectId: string }) {
         </Button>
       </form>
       <VideoQualitySelect />
-      <p className="text-[10px] leading-relaxed text-muted-foreground">
-        TuneText needs the song to time the lyrics.
-      </p>
     </div>
   )
 }
@@ -182,40 +180,34 @@ export function SyncPanel() {
     }
   }
 
-  // One main button. It always offers the next thing to do.
-  const action = job ? (
-    <Button variant="outline" className="w-full" onClick={() => void cancelJob(job.id)}>
-      <X />
-      Cancel sync
-    </Button>
-  ) : !hasSong ? (
+  const missing = !hasSong || lineCount === 0
+
+  const handleByHand = () => {
+    const editor = useEditorStore.getState()
+    const line = editor.selectedLineIdx ?? 0
+    editor.selectLine(line, editor.selectedWordIdx ?? 0)
+    // Leave the panel's buttons, so Space and T reach the song and the lyrics.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    toast.info('Press Space to play, then T each time a word starts.', { duration: 8000 })
+  }
+
+  // What is still needed first: the song, then the words.
+  const firstStep = !hasSong ? (
     <SongSource key={project.id} projectId={project.id} />
   ) : lineCount === 0 ? (
     <Button className="w-full" onClick={() => setAddLyricsOpen(true)}>
       <FileUp />
       Add lyrics
     </Button>
-  ) : needsSetup ? (
-    <Button className="w-full" onClick={() => setEngineSetupOpen(true)}>
-      <Sparkles />
-      Set up AI
-    </Button>
-  ) : (
-    <Button className="w-full" disabled={starting || locked} onClick={() => void handleSync()}>
-      {starting ? <Loader2 className="animate-spin" /> : <AudioLines />}
-      Sync with AI
-    </Button>
-  )
+  ) : null
 
   const hint = job
     ? 'You can listen while this runs. Editing comes back when it ends.'
-    : !hasSong
-      ? null
-      : lineCount === 0
-        ? 'Add the words first. Then AI can time them to the song.'
-        : needsSetup
-          ? 'Syncing uses AI on this computer. You set it up once.'
-          : 'Listens to the song and times every word. Undo brings back your old timing.'
+    : missing
+      ? 'Once the song and the words are in, let AI time them or do it by hand.'
+      : needsSetup
+        ? 'AI runs on this computer and you set it up once. By hand, you press T as each word starts.'
+        : 'AI times every word for you. By hand, you press T as each word starts.'
 
   return (
     <ScrollArea className="h-full bg-card">
@@ -257,13 +249,40 @@ export function SyncPanel() {
         <QualityPicker disabled={locked} />
 
         <div className="flex flex-col gap-1.5 pt-1">
-          {action}
-          {/* Always in view, so it is clear where AI starts. */}
-          {!job && (!hasSong || lineCount === 0) && (
-            <Button variant="secondary" className="w-full" disabled>
-              <AudioLines />
-              Sync with AI
+          {job ? (
+            <Button variant="outline" className="w-full" onClick={() => void cancelJob(job.id)}>
+              <X />
+              Cancel sync
             </Button>
+          ) : (
+            <>
+              {firstStep}
+              {/* Both ways to time lyrics are always in view, even before they can be used. */}
+              <div className="grid grid-cols-2 gap-1.5">
+                {needsSetup ? (
+                  <Button
+                    variant={missing ? 'secondary' : 'default'}
+                    onClick={() => setEngineSetupOpen(true)}
+                  >
+                    <Sparkles />
+                    Set up AI
+                  </Button>
+                ) : (
+                  <Button
+                    variant={missing ? 'secondary' : 'default'}
+                    disabled={missing || starting || locked}
+                    onClick={() => void handleSync()}
+                  >
+                    {starting ? <Loader2 className="animate-spin" /> : <AudioLines />}
+                    Sync with AI
+                  </Button>
+                )}
+                <Button variant="secondary" disabled={missing || locked} onClick={handleByHand}>
+                  <Hand />
+                  Time by hand
+                </Button>
+              </div>
+            </>
           )}
           {syncWhenReadyId === project.id && !job && (
             <p className="text-[10px] leading-relaxed text-foreground">
@@ -277,7 +296,7 @@ export function SyncPanel() {
               </button>
             </p>
           )}
-          {hint && <p className="text-[10px] leading-relaxed text-muted-foreground">{hint}</p>}
+          <p className="text-[10px] leading-relaxed text-muted-foreground">{hint}</p>
         </div>
       </div>
     </ScrollArea>

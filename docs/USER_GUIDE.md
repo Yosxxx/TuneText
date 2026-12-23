@@ -11,7 +11,7 @@ TuneText times song lyrics. You give it a song and the words, and it gives you a
 5. **Check it.** Play the song. The word being sung lights up in the **Preview**. Fix anything that is off.
 6. **Export.** Click **Export** at the top right.
 
-You can skip AI and time the words yourself. See [Time words by hand](#time-words-by-hand).
+There are two ways to time the words: **Sync with AI** does it for you, and **Time by hand** lets you do it yourself. See [Time words by hand](#time-words-by-hand). AI doesn't write the lyrics. You add the words first either way.
 
 ### Video quality for links
 
@@ -61,7 +61,7 @@ Each part has its own times, so they can overlap.
 
 ### Time words by hand
 
-Select the first word, play the song, and press **T** each time a word starts. TuneText moves to the next word for you. Hold **T** for as long as the word is sung to set its end too.
+Click **Time by hand** in the **Sync** panel, or select any word. Press **Space** to play the song, then **T** each time a word starts. TuneText moves to the next word for you. Hold **T** for as long as the word is sung to set its end too.
 
 If your words always land a little late, open **Edit > Fix audio delay** and tap along with the clicks. Bluetooth headphones often need this.
 
