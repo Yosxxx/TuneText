@@ -49,6 +49,7 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/engine/timeline/`: canvas timeline. `src/engine/audio/`: Web Audio
 - `src-tauri/src/core/lyricsfile.rs`: YAML/LRC/TXT parsing and YAML/MD/TXT export
 - `src-tauri/src/core/projects.rs`: project files. `commands/`: Tauri commands. `worker/`: AI install and process
+- `public/logo.svg`: the only logo. After changing it, run `npx tauri icon public/logo.svg -o <temp folder>` and copy the four files used in `src-tauri/icons/`
 - `worker/`: Python (vocal separation, alignment, link download)
 
 ## Behaviour to keep

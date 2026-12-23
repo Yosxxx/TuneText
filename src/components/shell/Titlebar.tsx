@@ -168,16 +168,7 @@ export function Titlebar() {
           className="group mr-1 flex items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-accent/50"
           title={view === 'workspace' ? 'Back to your projects' : 'TuneText'}
         >
-          <span className="flex size-4 items-center justify-center rounded-[4px] bg-gradient-to-br from-track-lead via-playhead to-track-word shadow-[0_0_8px_rgba(59,130,246,0.35)]">
-            <svg viewBox="0 0 16 16" className="size-3 text-white" fill="none">
-              <path
-                d="M2.5 10.5V5.5M5.25 12.5V3.5M8 11V5M10.75 13V3M13.5 9.5V6.5"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </svg>
-          </span>
+          <img src="/logo.svg" alt="" draggable={false} className="size-4" />
           <span className="text-[12px] font-semibold tracking-tight text-foreground">
             TuneText
           </span>
