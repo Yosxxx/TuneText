@@ -30,6 +30,8 @@ pub struct Word {
 pub struct Line {
     pub text: String,
     pub start_ms: u64,
+    /// LRCLIB files may leave this out. `parse_yaml` then fills it in.
+    #[serde(default)]
     pub end_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
@@ -113,6 +115,13 @@ pub fn parse_yaml(yaml_str: &str) -> Result<LyricsDoc, String> {
         serde_yaml::from_str(yaml_str).map_err(|e| format!("Invalid lyrics YAML: {e}"))?;
     if doc.version.is_empty() {
         doc.version = FORMAT_VERSION.to_string();
+    }
+    for i in 0..doc.lines.len() {
+        if doc.lines[i].end_ms == 0 {
+            let start = doc.lines[i].start_ms;
+            let next = doc.lines.get(i + 1).map(|l| l.start_ms).filter(|n| *n > start);
+            doc.lines[i].end_ms = next.unwrap_or(start.saturating_add(4000));
+        }
     }
     // Exported files give every word an end. When that end is just where the next word starts,
     // drop it so the two words stay joined in the editor. Real pauses are kept.
@@ -505,6 +514,16 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn opens_lrclib_files_without_line_ends() {
+        let doc = parse_yaml(
+            "version: '1.0'\nmetadata:\n  title: T\n  offset_ms: 0\nlines:\n- text: One (two)\n  start_ms: 1000\n- text: Three\n  start_ms: 3000\nplain: |\n  One (two)\n",
+        )
+        .unwrap();
+        assert_eq!(doc.lines[0].end_ms, 3000);
+        assert_eq!(doc.lines[1].end_ms, 7000);
     }
 
     #[test]

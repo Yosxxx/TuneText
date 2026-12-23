@@ -174,7 +174,7 @@ metadata:                      # object (optional; all subfields optional)
 lines:                         # array of Line objects (default [])
   - text: string               # REQUIRED — full line text
     start_ms: integer (u64)    # REQUIRED — >= 0
-    end_ms: integer (u64)      # REQUIRED — >= 0 (keep end_ms >= start_ms)
+    end_ms: integer (u64)      # Recommended — if left out, the next line's start, or start_ms + 4000
     role: string | null        # OPTIONAL — omit/null for lead vocal, "bg" for background vocals
     words:                     # OPTIONAL — array of Word objects (omit/null for line-only timing)
       - text: string           # REQUIRED — include trailing " " on non-final words, omit on final word
