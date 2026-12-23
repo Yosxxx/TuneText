@@ -14,18 +14,17 @@ import { LyricsPanel } from '@/components/workspace/panels/LyricsPanel'
 import { ProgramPanel } from '@/components/workspace/panels/ProgramPanel'
 import { ProjectSyncPanel } from '@/components/workspace/panels/ProjectSyncPanel'
 import { TimelinePanel } from '@/components/workspace/panels/TimelinePanel'
+import { ToolsPanel } from '@/components/workspace/panels/ToolsPanel'
 import { WordBankPanel } from '@/components/workspace/panels/WordBankPanel'
+import {
+  DOCK_STORAGE_KEY,
+  LEGACY_DOCK_STORAGE_KEY,
+  PANEL_META,
+  REQUIRED_PANELS,
+  validateRestorableLayout,
+  type StudioPanelId,
+} from '@/lib/workspaceLayout'
 import { useUiStore, type LayoutPreset } from '@/store/uiStore'
-
-const STORAGE_KEY = 'tunetext.dock.v1'
-const REQUIRED_PANELS = [
-  'program',
-  'timeline',
-  'lyrics',
-  'wordbank',
-  'inspector',
-  'projectSync',
-] as const
 
 const TUNETEXT_THEME: DockviewTheme = {
   name: 'tunetext',
@@ -35,13 +34,37 @@ const TUNETEXT_THEME: DockviewTheme = {
   dndPanelOverlay: 'content',
 }
 
-const PANEL_COMPONENTS: Record<string, React.FC<IDockviewPanelProps>> = {
+const PANEL_COMPONENTS: Record<StudioPanelId, React.FC<IDockviewPanelProps>> = {
   program: () => <ProgramPanel />,
   timeline: () => <TimelinePanel />,
+  tools: () => <ToolsPanel />,
   lyrics: () => <LyricsPanel />,
   wordbank: () => <WordBankPanel />,
   inspector: () => <InspectorPanel />,
   projectSync: () => <ProjectSyncPanel />,
+}
+
+function panelMetaOptions(id: StudioPanelId) {
+  const meta = PANEL_META[id]
+  return {
+    id: meta.id,
+    component: meta.id,
+    title: meta.title,
+    minimumWidth: meta.minWidth,
+    minimumHeight: meta.minHeight,
+  }
+}
+
+function applyPanelConstraints(api: DockviewApi) {
+  for (const id of REQUIRED_PANELS) {
+    const panel = api.getPanel(id)
+    if (!panel) continue
+    const meta = PANEL_META[id]
+    panel.api.setConstraints({
+      minimumWidth: meta.minWidth,
+      minimumHeight: meta.minHeight,
+    })
+  }
 }
 
 function PanelHeaderActions({ api, containerApi }: IDockviewHeaderActionsProps) {
@@ -80,168 +103,150 @@ function buildPresetLayout(api: DockviewApi, preset: LayoutPreset) {
   const totalH = Math.max(600, api.height || window.innerHeight - 60)
 
   if (preset === 'sync') {
-    // Top row: [Lyrics + WordBank tabbed | Program | Inspector + Project/AI tabbed]
-    // Bottom row: [Timeline]
-    const lyrics = api.addPanel({
-      id: 'lyrics',
-      component: 'lyrics',
-      title: 'Lyrics',
-    })
+    // Top row: [Lyrics + WordBank tabbed (~24%) | Program (~48%) | Inspector + Project/AI tabbed (~28%)]
+    // Bottom row: [Tools (narrow vertical rail ~52px) | Timeline (~36% height)]
+    const lyrics = api.addPanel(panelMetaOptions('lyrics'))
     api.addPanel({
-      id: 'wordbank',
-      component: 'wordbank',
-      title: 'Word Bank',
+      ...panelMetaOptions('wordbank'),
       position: { referencePanel: 'lyrics', direction: 'within' },
     })
     lyrics.api.setActive()
 
     api.addPanel({
-      id: 'program',
-      component: 'program',
-      title: 'Program',
+      ...panelMetaOptions('program'),
       position: { referencePanel: 'lyrics', direction: 'right' },
     })
 
     const inspector = api.addPanel({
-      id: 'inspector',
-      component: 'inspector',
-      title: 'Inspector',
+      ...panelMetaOptions('inspector'),
       position: { referencePanel: 'program', direction: 'right' },
     })
     api.addPanel({
-      id: 'projectSync',
-      component: 'projectSync',
-      title: 'Project / AI',
+      ...panelMetaOptions('projectSync'),
       position: { referencePanel: 'inspector', direction: 'within' },
     })
     inspector.api.setActive()
 
-    const timeline = api.addPanel({
-      id: 'timeline',
-      component: 'timeline',
-      title: 'Timeline',
+    const tools = api.addPanel({
+      ...panelMetaOptions('tools'),
       position: { direction: 'below' },
     })
 
+    const timeline = api.addPanel({
+      ...panelMetaOptions('timeline'),
+      position: { referencePanel: 'tools', direction: 'right' },
+    })
+
     // Deterministic proportions
-    lyrics.group.api.setSize({ width: Math.round(totalW * 0.25) })
-    inspector.group.api.setSize({ width: Math.round(totalW * 0.26) })
-    timeline.group.api.setSize({ height: Math.round(totalH * 0.37) })
+    lyrics.group.api.setSize({ width: Math.round(totalW * 0.24) })
+    inspector.group.api.setSize({ width: Math.round(totalW * 0.28) })
+    timeline.group.api.setSize({ height: Math.round(totalH * 0.36) })
+    tools.group.api.setSize({ width: 52 })
     return
   }
 
   if (preset === 'timeline') {
     // Left column: [Lyrics + WordBank]
     // Right top: [Program | Inspector + Project/AI]
-    // Right bottom (tall 55%): [Timeline]
-    const lyrics = api.addPanel({
-      id: 'lyrics',
-      component: 'lyrics',
-      title: 'Lyrics',
-    })
+    // Right bottom (tall 55%): [Tools (narrow vertical rail) | Timeline]
+    const lyrics = api.addPanel(panelMetaOptions('lyrics'))
     api.addPanel({
-      id: 'wordbank',
-      component: 'wordbank',
-      title: 'Word Bank',
+      ...panelMetaOptions('wordbank'),
       position: { referencePanel: 'lyrics', direction: 'within' },
     })
     lyrics.api.setActive()
 
     api.addPanel({
-      id: 'program',
-      component: 'program',
-      title: 'Program',
+      ...panelMetaOptions('program'),
       position: { referencePanel: 'lyrics', direction: 'right' },
     })
 
+    const tools = api.addPanel({
+      ...panelMetaOptions('tools'),
+      position: { referencePanel: 'program', direction: 'below' },
+    })
+
+    const timeline = api.addPanel({
+      ...panelMetaOptions('timeline'),
+      position: { referencePanel: 'tools', direction: 'right' },
+    })
+
     const inspector = api.addPanel({
-      id: 'inspector',
-      component: 'inspector',
-      title: 'Inspector',
+      ...panelMetaOptions('inspector'),
       position: { referencePanel: 'program', direction: 'right' },
     })
     api.addPanel({
-      id: 'projectSync',
-      component: 'projectSync',
-      title: 'Project / AI',
+      ...panelMetaOptions('projectSync'),
       position: { referencePanel: 'inspector', direction: 'within' },
     })
     inspector.api.setActive()
 
-    const timeline = api.addPanel({
-      id: 'timeline',
-      component: 'timeline',
-      title: 'Timeline',
-      position: { referencePanel: 'program', direction: 'below' },
-    })
-
     lyrics.group.api.setSize({ width: Math.round(totalW * 0.23) })
     inspector.group.api.setSize({ width: Math.round(totalW * 0.27) })
     timeline.group.api.setSize({ height: Math.round(totalH * 0.55) })
+    tools.group.api.setSize({ width: 52 })
     return
   }
 
   // preset === 'review'
   // Left: [Program (wide)]
   // Right: [Lyrics + WordBank | Inspector + Project/AI]
-  // Bottom compact: [Timeline]
-  const program = api.addPanel({
-    id: 'program',
-    component: 'program',
-    title: 'Program',
-  })
+  // Bottom compact: [Tools | Timeline]
+  const program = api.addPanel(panelMetaOptions('program'))
 
   const lyrics = api.addPanel({
-    id: 'lyrics',
-    component: 'lyrics',
-    title: 'Lyrics',
+    ...panelMetaOptions('lyrics'),
     position: { referencePanel: 'program', direction: 'right' },
   })
   api.addPanel({
-    id: 'wordbank',
-    component: 'wordbank',
-    title: 'Word Bank',
+    ...panelMetaOptions('wordbank'),
     position: { referencePanel: 'lyrics', direction: 'within' },
   })
   lyrics.api.setActive()
 
   const inspector = api.addPanel({
-    id: 'inspector',
-    component: 'inspector',
-    title: 'Inspector',
+    ...panelMetaOptions('inspector'),
     position: { referencePanel: 'lyrics', direction: 'below' },
   })
   api.addPanel({
-    id: 'projectSync',
-    component: 'projectSync',
-    title: 'Project / AI',
+    ...panelMetaOptions('projectSync'),
     position: { referencePanel: 'inspector', direction: 'within' },
   })
   inspector.api.setActive()
 
-  const timeline = api.addPanel({
-    id: 'timeline',
-    component: 'timeline',
-    title: 'Timeline',
+  const tools = api.addPanel({
+    ...panelMetaOptions('tools'),
     position: { direction: 'below' },
   })
 
-  program.group.api.setSize({ width: Math.round(totalW * 0.62) })
+  const timeline = api.addPanel({
+    ...panelMetaOptions('timeline'),
+    position: { referencePanel: 'tools', direction: 'right' },
+  })
+
+  program.group.api.setSize({ width: Math.round(totalW * 0.6) })
   timeline.group.api.setSize({ height: Math.round(totalH * 0.27) })
+  tools.group.api.setSize({ width: 52 })
 }
 
 function tryRestoreLayout(api: DockviewApi): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return false
-    const parsed = JSON.parse(raw) as SerializedDockview
-    api.fromJSON(parsed)
-    const present = new Set(api.panels.map((p) => p.id))
-    const allPresent = REQUIRED_PANELS.every((id) => present.has(id))
-    if (!allPresent) {
+    const raw = localStorage.getItem(DOCK_STORAGE_KEY)
+    if (!raw) {
+      localStorage.removeItem(LEGACY_DOCK_STORAGE_KEY)
+      return false
+    }
+    const parsed: unknown = JSON.parse(raw)
+    if (!validateRestorableLayout(parsed)) {
+      localStorage.removeItem(LEGACY_DOCK_STORAGE_KEY)
+      return false
+    }
+    api.fromJSON(parsed as SerializedDockview)
+    if (api.panels.length === 0) {
       api.clear()
       return false
     }
+    applyPanelConstraints(api)
     return true
   } catch {
     return false
@@ -251,10 +256,12 @@ function tryRestoreLayout(api: DockviewApi): boolean {
 export function DockWorkspace() {
   const layoutPreset = useUiStore((s) => s.layoutPreset)
   const layoutApplyNonce = useUiStore((s) => s.layoutApplyNonce)
+  const panelFocusRequest = useUiStore((s) => s.panelFocusRequest)
 
   const apiRef = useRef<DockviewApi | null>(null)
   const layoutListenerRef = useRef<{ dispose: () => void } | null>(null)
   const appliedNonceRef = useRef<number>(layoutApplyNonce)
+  const handledFocusNonceRef = useRef<number>(panelFocusRequest?.nonce ?? 0)
 
   const handleReady = useCallback((event: DockviewReadyEvent) => {
     const api = event.api
@@ -262,12 +269,17 @@ export function DockWorkspace() {
 
     if (!tryRestoreLayout(api)) {
       buildPresetLayout(api, useUiStore.getState().layoutPreset)
+      try {
+        localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(api.toJSON()))
+      } catch {
+        // ignore storage quota errors
+      }
     }
 
     layoutListenerRef.current?.dispose()
     layoutListenerRef.current = api.onDidLayoutChange(() => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(api.toJSON()))
+        localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(api.toJSON()))
       } catch {
         // ignore storage quota errors
       }
@@ -289,11 +301,36 @@ export function DockWorkspace() {
     if (!api) return
     buildPresetLayout(api, layoutPreset)
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(api.toJSON()))
+      localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(api.toJSON()))
     } catch {
       // ignore storage errors
     }
   }, [layoutApplyNonce, layoutPreset])
+
+  // Focus or re-open panels requested via Window menu
+  useEffect(() => {
+    if (!panelFocusRequest || panelFocusRequest.nonce === handledFocusNonceRef.current) return
+    handledFocusNonceRef.current = panelFocusRequest.nonce
+    const api = apiRef.current
+    if (!api) return
+
+    const existing = api.getPanel(panelFocusRequest.id)
+    if (existing) {
+      if (api.hasMaximizedGroup() && !existing.api.isMaximized()) {
+        api.exitMaximizedGroup()
+      }
+      existing.api.setActive()
+      existing.focus()
+      return
+    }
+
+    if (api.hasMaximizedGroup()) {
+      api.exitMaximizedGroup()
+    }
+    const added = api.addPanel(panelMetaOptions(panelFocusRequest.id))
+    added.api.setActive()
+    added.focus()
+  }, [panelFocusRequest])
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-background">

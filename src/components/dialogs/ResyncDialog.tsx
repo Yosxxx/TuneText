@@ -186,7 +186,11 @@ export function ResyncDialog() {
                 }}
               >
                 <SelectTrigger size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    <span className="truncate">
+                      {AI_MODELS.find((m) => m.value === model)?.label ?? model}
+                    </span>
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {AI_MODELS.map((m) => (
@@ -231,7 +235,7 @@ export function ResyncDialog() {
                 }}
               >
                 <SelectTrigger size="sm" className="w-28">
-                  <SelectValue />
+                  <SelectValue>{device === 'cuda' ? 'CUDA (int8)' : 'CPU'}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="cuda">CUDA (int8)</SelectItem>

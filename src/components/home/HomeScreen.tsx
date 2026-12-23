@@ -3,13 +3,10 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import {
   AlertTriangle,
   CheckCircle2,
-  Copy,
   Disc3,
   Film,
-  FolderArchive,
   FolderOpen,
   FolderPlus,
-  HardDrive,
   Link2,
   Loader2,
   Music,
@@ -40,17 +37,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
+import { logAction, logError } from '@/lib/logger'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
-import type { ExtractedTags, LegacyProjectInfo, MediaMode, ProjectSummary } from '@/types/project'
-
-const DEFAULT_LEGACY_DIRS = [
-  'C:\\Users\\Yos\\Desktop\\LyricSyncer\\projects',
-  'C:\\Users\\Yos\\Desktop\\LRCLIB SYNC\\projects',
-]
+import type { ExtractedTags, MediaMode, ProjectSummary } from '@/types/project'
 
 function basenameNoExt(filePath: string): string {
   const parts = filePath.replace(/\\/g, '/').split('/')
@@ -67,12 +60,9 @@ export function HomeScreen() {
   const openProject = useProjectStore((s) => s.openProject)
   const createProject = useProjectStore((s) => s.createProject)
   const deleteProject = useProjectStore((s) => s.deleteProject)
-  const importLegacyProject = useProjectStore((s) => s.importLegacyProject)
 
   const newProjectOpen = useUiStore((s) => s.newProjectOpen)
-  const legacyImportOpen = useUiStore((s) => s.legacyImportOpen)
   const setNewProjectOpen = useUiStore((s) => s.setNewProjectOpen)
-  const setLegacyImportOpen = useUiStore((s) => s.setLegacyImportOpen)
 
   const [query, setQuery] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -110,17 +100,12 @@ export function HomeScreen() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              variant="outline"
-              size="default"
-              onClick={() => setLegacyImportOpen(true)}
-            >
-              <FolderArchive />
-              Import from Legacy LyricSyncer
-            </Button>
-            <Button
               variant="default"
               size="default"
-              onClick={() => setNewProjectOpen(true)}
+              onClick={() => {
+                logAction('home', 'openNewProject')
+                setNewProjectOpen(true)
+              }}
             >
               <FolderPlus />
               New Project
@@ -135,7 +120,10 @@ export function HomeScreen() {
           {/* Quick-Create Drop Zone */}
           <button
             type="button"
-            onClick={() => setNewProjectOpen(true)}
+            onClick={() => {
+              logAction('home', 'openNewProjectDropzone')
+              setNewProjectOpen(true)
+            }}
             className="group relative flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-card/60 px-6 py-7 text-center transition-colors hover:border-playhead/60 hover:bg-card"
           >
             <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-surface-recessed text-playhead transition-transform group-hover:scale-105">
@@ -187,7 +175,10 @@ export function HomeScreen() {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => void refreshProjects()}
+                  onClick={() => {
+                    logAction('home', 'refreshProjects')
+                    void refreshProjects()
+                  }}
                   title="Refresh project list"
                 >
                   <RefreshCw className={cn('size-3', projectsLoading && 'animate-spin')} />
@@ -206,22 +197,20 @@ export function HomeScreen() {
                 </div>
                 <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
                   {projects.length === 0
-                    ? 'Start a new audio/video project above or migrate an existing project from LyricSyncer.'
+                    ? 'Start a new audio or video project above to begin syncing lyrics.'
                     : 'Try a different search term or clear the filter.'}
                 </p>
                 {projects.length === 0 && (
                   <div className="mt-4 flex items-center gap-2">
-                    <Button size="sm" onClick={() => setNewProjectOpen(true)}>
-                      <FolderPlus />
-                      New Project
-                    </Button>
                     <Button
                       size="sm"
-                      variant="outline"
-                      onClick={() => setLegacyImportOpen(true)}
+                      onClick={() => {
+                        logAction('home', 'openNewProjectEmptyState')
+                        setNewProjectOpen(true)
+                      }}
                     >
-                      <FolderArchive />
-                      Import Legacy
+                      <FolderPlus />
+                      New Project
                     </Button>
                   </div>
                 )}
@@ -234,11 +223,16 @@ export function HomeScreen() {
                     project={project}
                     mediaServerPort={mediaServerPort}
                     confirmingDelete={confirmDeleteId === project.id}
-                    onOpen={() => void openProject(project.id)}
-                    onRequestDelete={() =>
+                    onOpen={() => {
+                      logAction('home', 'openProject', { projectId: project.id })
+                      void openProject(project.id)
+                    }}
+                    onRequestDelete={() => {
+                      logAction('home', 'requestDeleteProject', { projectId: project.id })
                       setConfirmDeleteId(confirmDeleteId === project.id ? null : project.id)
-                    }
+                    }}
                     onConfirmDelete={() => {
+                      logAction('home', 'confirmDeleteProject', { projectId: project.id })
                       setConfirmDeleteId(null)
                       void deleteProject(project.id)
                     }}
@@ -263,27 +257,24 @@ export function HomeScreen() {
               try {
                 const job = await tauriApi.downloadMediaUrl(res.project.id, mediaUrlInput)
                 useJobsStore.setState((s) => ({ jobs: { ...s.jobs, [job.id]: job } }))
+                logAction('home', 'startUrlDownload', {
+                  projectId: res.project.id,
+                  jobId: job.id,
+                })
                 toast.success('Downloading media URL in background…')
               } catch (err) {
+                logError('home', 'startUrlDownloadFailed', err, { projectId: res.project.id })
                 toast.error(`URL download failed to start: ${String(err)}`)
               }
             }
           }
         }}
       />
-
-      <LegacyImportModal
-        open={legacyImportOpen}
-        onOpenChange={setLegacyImportOpen}
-        onImport={async (dir, mode) => {
-          await importLegacyProject(dir, mode)
-        }}
-      />
     </div>
   )
 }
 
-function ProjectCard({
+export function ProjectCard({
   project,
   mediaServerPort,
   confirmingDelete,
@@ -305,6 +296,10 @@ function ProjectCard({
       ? mediaUrl(mediaServerPort, project.id, 'cover')
       : null)
 
+  useEffect(() => {
+    setImgFailed(false)
+  }, [coverSrc])
+
   const isVideo = project.media_kind === 'video'
 
   return (
@@ -323,20 +318,12 @@ function ProjectCard({
       {/* Top Thumbnail / Cover Strip */}
       <div className="relative flex h-28 w-full items-center justify-center overflow-hidden border-b border-border bg-surface-recessed">
         {coverSrc && !imgFailed ? (
-          <>
-            <img
-              src={coverSrc}
-              alt=""
-              onError={() => setImgFailed(true)}
-              className="absolute inset-0 size-full scale-110 object-cover opacity-30 blur-xl"
-            />
-            <img
-              src={coverSrc}
-              alt={project.title || project.name}
-              onError={() => setImgFailed(true)}
-              className="relative z-10 h-20 w-20 rounded-md border border-white/10 object-cover shadow-lg"
-            />
-          </>
+          <img
+            src={coverSrc}
+            alt={project.title || project.name}
+            onError={() => setImgFailed(true)}
+            className="size-full object-cover"
+          />
         ) : (
           <div className="flex flex-col items-center gap-1.5 text-muted-foreground/60">
             <div className="flex size-11 items-center justify-center rounded-lg border border-border bg-card/80">
@@ -436,7 +423,7 @@ function ProjectCard({
   )
 }
 
-function NewProjectModal({
+export function NewProjectModal({
   open,
   onOpenChange,
   onCreate,
@@ -454,7 +441,6 @@ function NewProjectModal({
   const [sourceKind, setSourceKind] = useState<'file' | 'url'>('file')
   const [mediaPath, setMediaPath] = useState<string>('')
   const [mediaUrlInput, setMediaUrlInput] = useState<string>('')
-  const [mediaMode, setMediaMode] = useState<MediaMode>('linked')
   const [extracting, setExtracting] = useState(false)
   const [tags, setTags] = useState<ExtractedTags | null>(null)
   const [name, setName] = useState('')
@@ -468,7 +454,6 @@ function NewProjectModal({
     setSourceKind('file')
     setMediaPath('')
     setMediaUrlInput('')
-    setMediaMode('linked')
     setTags(null)
     setName('')
     setTitle('')
@@ -537,6 +522,12 @@ function NewProjectModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const finalName = name.trim() || title.trim() || 'Untitled Project'
+    logAction('home', 'createProjectSubmit', {
+      sourceKind,
+      name: finalName,
+      hasMediaPath: Boolean(mediaPath.trim()),
+      hasMediaUrl: Boolean(mediaUrlInput.trim()),
+    })
     setSubmitting(true)
     try {
       await onCreate({
@@ -548,7 +539,7 @@ function NewProjectModal({
           language,
         },
         mediaPath: sourceKind === 'file' ? mediaPath.trim() || null : null,
-        mediaMode: sourceKind === 'url' ? 'copied' : mediaMode,
+        mediaMode: sourceKind === 'url' ? 'copied' : 'linked',
         mediaUrlInput: sourceKind === 'url' ? mediaUrlInput.trim() || null : null,
       })
       reset()
@@ -660,41 +651,6 @@ function NewProjectModal({
             )}
           </div>
 
-          {/* Link vs Copy Storage Toggle */}
-          <div className="flex flex-col gap-1.5">
-            <label className="text-[11px] font-medium text-muted-foreground">
-              Media Storage Mode
-            </label>
-            <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-surface-recessed p-1">
-              <button
-                type="button"
-                onClick={() => setMediaMode('linked')}
-                className={cn(
-                  'flex items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-[11px] font-medium transition-colors',
-                  mediaMode === 'linked'
-                    ? 'bg-secondary text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Link2 className="size-3 text-track-word" />
-                Link in-place (Zero Copy)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMediaMode('copied')}
-                className={cn(
-                  'flex items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-[11px] font-medium transition-colors',
-                  mediaMode === 'copied'
-                    ? 'bg-secondary text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Copy className="size-3 text-playhead" />
-                Copy into project
-              </button>
-            </div>
-          </div>
-
           {/* Metadata Fields */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="col-span-2 flex flex-col gap-1">
@@ -744,7 +700,12 @@ function NewProjectModal({
                 }}
               >
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue>
+                    {(() => {
+                      const match = LANGUAGES.find(([code]) => code === language)
+                      return match ? `${match[1]} (${match[0]})` : language
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {LANGUAGES.map(([code, label]) => (
@@ -767,230 +728,6 @@ function NewProjectModal({
             </Button>
           </DialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function LegacyImportModal({
-  open,
-  onOpenChange,
-  onImport,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onImport: (sourceDir: string, mediaMode: MediaMode) => Promise<void>
-}) {
-  const [scanDir, setScanDir] = useState(DEFAULT_LEGACY_DIRS[0])
-  const [scanning, setScanning] = useState(false)
-  const [items, setItems] = useState<LegacyProjectInfo[]>([])
-  const [mediaMode, setMediaMode] = useState<MediaMode>('linked')
-  const [importingPath, setImportingPath] = useState<string | null>(null)
-
-  const runScan = async (dir?: string | null) => {
-    if (!isTauriRuntime()) {
-      setItems([])
-      return
-    }
-    setScanning(true)
-    try {
-      const target = dir !== undefined ? dir : scanDir
-      const results = await tauriApi.scanLegacyProjects(target || null)
-      if (results.length === 0 && !dir) {
-        // Also try secondary default directory automatically
-        const secondary = await tauriApi
-          .scanLegacyProjects(DEFAULT_LEGACY_DIRS[1])
-          .catch(() => [] as LegacyProjectInfo[])
-        setItems(secondary)
-      } else {
-        setItems(results)
-      }
-    } catch (err) {
-      toast.error(`Legacy scan failed: ${String(err)}`)
-      setItems([])
-    } finally {
-      setScanning(false)
-    }
-  }
-
-  useEffect(() => {
-    if (open) {
-      void runScan(scanDir)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
-
-  const handleBrowseFolder = async () => {
-    if (!isTauriRuntime()) return
-    try {
-      const picked = await openDialog({
-        directory: true,
-        multiple: false,
-        title: 'Choose Legacy LyricSyncer / LRCLIB SYNC Projects Folder',
-      })
-      if (!picked || Array.isArray(picked)) return
-      setScanDir(picked)
-      void runScan(picked)
-    } catch (err) {
-      toast.error(`Folder picker failed: ${String(err)}`)
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Import from Legacy LyricSyncer</DialogTitle>
-          <DialogDescription>
-            Losslessly import existing LyricSyncer / LRCLIB SYNC projects including lyrics YAML, separated vocal stems, and save history.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex flex-col gap-3">
-          {/* Folder Selector */}
-          <div className="flex items-center gap-2">
-            <Input
-              value={scanDir}
-              onChange={(e) => setScanDir(e.target.value)}
-              placeholder="C:\Users\Yos\Desktop\LyricSyncer\projects"
-              className="font-timecode flex-1 text-[11px]"
-            />
-            <Button variant="secondary" onClick={() => void handleBrowseFolder()}>
-              <FolderOpen />
-              Browse…
-            </Button>
-            <Button variant="outline" onClick={() => void runScan(scanDir)} disabled={scanning}>
-              {scanning ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-              Scan
-            </Button>
-          </div>
-
-          {/* Quick preset roots + media mode */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-            <div className="flex items-center gap-1.5">
-              {DEFAULT_LEGACY_DIRS.map((dir, i) => (
-                <button
-                  key={dir}
-                  type="button"
-                  onClick={() => {
-                    setScanDir(dir)
-                    void runScan(dir)
-                  }}
-                  className={cn(
-                    'rounded border px-2 py-0.5 transition-colors',
-                    scanDir === dir
-                      ? 'border-playhead/50 bg-playhead/10 text-playhead'
-                      : 'border-border bg-surface-recessed text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {i === 0 ? 'LyricSyncer\\projects' : 'LRCLIB SYNC\\projects'}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1 rounded border border-border bg-surface-recessed p-0.5">
-              <button
-                type="button"
-                onClick={() => setMediaMode('linked')}
-                className={cn(
-                  'rounded px-2 py-0.5 font-medium transition-colors',
-                  mediaMode === 'linked'
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Link Media
-              </button>
-              <button
-                type="button"
-                onClick={() => setMediaMode('copied')}
-                className={cn(
-                  'rounded px-2 py-0.5 font-medium transition-colors',
-                  mediaMode === 'copied'
-                    ? 'bg-secondary text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Copy Media
-              </button>
-            </div>
-          </div>
-
-          {/* Discovered Legacy Projects List */}
-          <div className="max-h-72 overflow-y-auto rounded-md border border-border bg-surface-recessed">
-            {!isTauriRuntime() ? (
-              <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center text-xs text-muted-foreground">
-                <HardDrive className="size-5 opacity-60" />
-                <span>Legacy disk scanning is available in the native TuneText desktop runtime.</span>
-              </div>
-            ) : scanning ? (
-              <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                Scanning legacy projects…
-              </div>
-            ) : items.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-1 py-10 text-center text-xs text-muted-foreground">
-                <span>No legacy projects found in this folder.</span>
-                <span className="text-[11px] opacity-75">
-                  Select a folder containing LyricSyncer project directories with project.json.
-                </span>
-              </div>
-            ) : (
-              <div className="divide-y divide-border-subtle">
-                {items.map((item) => {
-                  const busy = importingPath === item.path
-                  return (
-                    <div
-                      key={item.path}
-                      className="flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-card/60"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-medium text-foreground">
-                            {item.title || item.name}
-                          </span>
-                          {item.duration_ms > 0 && (
-                            <span className="font-timecode text-[10px] text-muted-foreground">
-                              {fmtDurationShort(item.duration_ms)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-                          <span>{item.artist || item.id}</span>
-                          {item.has_video && <Badge variant="secondary">Video</Badge>}
-                          {item.has_lyrics && <Badge variant="outline">Lyrics</Badge>}
-                          {item.has_vocals && <Badge variant="success">Vocals Stem</Badge>}
-                          {item.synced && <Badge variant="default">Synced</Badge>}
-                        </div>
-                      </div>
-
-                      <Button
-                        size="sm"
-                        disabled={Boolean(importingPath)}
-                        onClick={async () => {
-                          setImportingPath(item.path)
-                          try {
-                            await onImport(item.path, mediaMode)
-                          } finally {
-                            setImportingPath(null)
-                          }
-                        }}
-                      >
-                        {busy ? <Loader2 className="animate-spin" /> : 'Import'}
-                      </Button>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Close
-          </Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

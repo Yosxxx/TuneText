@@ -113,16 +113,3 @@ export interface ExtractedTags {
   fps?: number | null
   kind: MediaKind
 }
-
-export interface LegacyProjectInfo {
-  id: string
-  name: string
-  path: string
-  title: string
-  artist: string
-  has_video: boolean
-  has_lyrics: boolean
-  has_vocals: boolean
-  synced: boolean
-  duration_ms: number
-}

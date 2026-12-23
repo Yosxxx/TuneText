@@ -1,5 +1,13 @@
 import { create } from 'zustand'
 import { toast } from 'sonner'
+import { logAction } from '@/lib/logger'
+import type { LyricSyncerSource } from '@/lib/lyricSync'
+import { clampTimelinePps } from '@/lib/timelineZoom'
+import {
+  DOCK_STORAGE_KEY,
+  LEGACY_DOCK_STORAGE_KEY,
+  type StudioPanelId,
+} from '@/lib/workspaceLayout'
 
 export type StudioView = 'home' | 'workspace'
 export type TimelineTool = 'select' | 'forward' | 'ripple' | 'razor' | 'hand'
@@ -58,18 +66,27 @@ export interface HoldTPreview {
   startMs: number
 }
 
+export interface PanelFocusRequest {
+  id: StudioPanelId
+  nonce: number
+}
+
+let nextPanelFocusNonce = 1
+
 export interface UiStoreState {
   view: StudioView
   activeTool: TimelineTool
   snap: boolean
   follow: boolean
   pps: number
+  fitTimelineNonce: number
   layoutPreset: LayoutPreset
   layoutApplyNonce: number
+  panelFocusRequest: PanelFocusRequest | null
+  lyricSyncerSource: LyricSyncerSource
   karaokePreview: boolean
   holdTPreview: HoldTPreview | null
   newProjectOpen: boolean
-  legacyImportOpen: boolean
   audioDelayOpen: boolean
   saveHistoryOpen: boolean
   commandPaletteOpen: boolean
@@ -88,12 +105,14 @@ export interface UiStoreState {
   toggleSnap: () => void
   toggleFollow: () => void
   setPps: (pps: number) => void
+  requestFitTimeline: () => void
   applyLayoutPreset: (preset: LayoutPreset) => void
   resetLayout: () => void
+  focusPanel: (id: StudioPanelId) => void
+  setLyricSyncerSource: (src: LyricSyncerSource) => void
   toggleKaraokePreview: () => void
   setHoldTPreview: (preview: HoldTPreview | null) => void
   setNewProjectOpen: (open: boolean) => void
-  setLegacyImportOpen: (open: boolean) => void
   setAudioDelayOpen: (open: boolean) => void
   setSaveHistoryOpen: (open: boolean) => void
   setCommandPaletteOpen: (open: boolean) => void
@@ -115,13 +134,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
   snap: true,
   follow: true,
   pps: 80,
+  fitTimelineNonce: 0,
   layoutPreset: 'sync',
   layoutApplyNonce: 0,
+  panelFocusRequest: null,
+  lyricSyncerSource: 'both',
   karaokePreview: true,
   holdTPreview: null,
 
   newProjectOpen: false,
-  legacyImportOpen: false,
   audioDelayOpen: false,
   saveHistoryOpen: false,
   commandPaletteOpen: false,
@@ -135,21 +156,56 @@ export const useUiStore = create<UiStoreState>((set) => ({
   engineSetupOpen: false,
   contextMenu: null,
 
-  setView: (view) => set({ view }),
-  setTool: (activeTool) => set({ activeTool }),
-  toggleSnap: () => set((s) => ({ snap: !s.snap })),
-  toggleFollow: () => set((s) => ({ follow: !s.follow })),
-  setPps: (pps) => set({ pps: Math.max(15, Math.min(600, Math.round(pps))) }),
+  setView: (view) => {
+    logAction('ui.action', 'setView', { view })
+    set({ view })
+  },
 
-  applyLayoutPreset: (layoutPreset) =>
+  setTool: (activeTool) => {
+    logAction('ui.action', 'setTool', { tool: activeTool })
+    set({ activeTool })
+  },
+
+  toggleSnap: () =>
+    set((s) => {
+      const snap = !s.snap
+      logAction('ui.action', 'toggleSnap', { snap })
+      return { snap }
+    }),
+
+  toggleFollow: () =>
+    set((s) => {
+      const follow = !s.follow
+      logAction('ui.action', 'toggleFollow', { follow })
+      return { follow }
+    }),
+
+  setPps: (pps) => {
+    const clamped = clampTimelinePps(pps)
+    logAction('ui.action', 'setPps', { pps: clamped })
+    set({ pps: clamped })
+  },
+
+  requestFitTimeline: () => {
+    logAction('ui.action', 'fitTimeline')
+    set((s) => ({ fitTimelineNonce: s.fitTimelineNonce + 1 }))
+  },
+
+  applyLayoutPreset: (layoutPreset) => {
+    logAction('ui.action', 'applyLayoutPreset', { preset: layoutPreset })
     set((s) => ({
       layoutPreset,
       layoutApplyNonce: s.layoutApplyNonce + 1,
-    })),
+    }))
+  },
 
   resetLayout: () => {
+    logAction('ui.action', 'resetLayout')
     try {
-      localStorage.removeItem('tunetext.dock.v1')
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(DOCK_STORAGE_KEY)
+        localStorage.removeItem(LEGACY_DOCK_STORAGE_KEY)
+      }
     } catch {
       // ignore storage errors
     }
@@ -160,22 +216,74 @@ export const useUiStore = create<UiStoreState>((set) => ({
     toast.success('Workspace layout reset to Sync preset')
   },
 
-  toggleKaraokePreview: () => set((s) => ({ karaokePreview: !s.karaokePreview })),
+  focusPanel: (id) => {
+    const nonce = nextPanelFocusNonce++
+    logAction('ui.action', 'focusPanel', { id })
+    set({ panelFocusRequest: { id, nonce } })
+  },
+
+  setLyricSyncerSource: (lyricSyncerSource) => {
+    logAction('ui.action', 'setLyricSyncerSource', { source: lyricSyncerSource })
+    set({ lyricSyncerSource })
+  },
+
+  toggleKaraokePreview: () =>
+    set((s) => {
+      const karaokePreview = !s.karaokePreview
+      logAction('ui.action', 'toggleKaraokePreview', { karaokePreview })
+      return { karaokePreview }
+    }),
+
   setHoldTPreview: (holdTPreview) => set({ holdTPreview }),
 
-  setNewProjectOpen: (newProjectOpen) => set({ newProjectOpen }),
-  setLegacyImportOpen: (legacyImportOpen) => set({ legacyImportOpen }),
-  setAudioDelayOpen: (audioDelayOpen) => set({ audioDelayOpen }),
-  setSaveHistoryOpen: (saveHistoryOpen) => set({ saveHistoryOpen }),
-  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
-  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
-  setRelinkMediaOpen: (relinkMediaOpen) => set({ relinkMediaOpen }),
-  setLyricsImportOpen: (lyricsImportOpen) => set({ lyricsImportOpen }),
-  setLrclibSearchOpen: (lrclibSearchOpen) => set({ lrclibSearchOpen }),
-  openResyncDialog: (resyncRange) => set({ resyncRange, resyncOpen: true }),
-  setResyncOpen: (resyncOpen) => set({ resyncOpen }),
-  setExportVideoOpen: (exportVideoOpen) => set({ exportVideoOpen }),
-  setEngineSetupOpen: (engineSetupOpen) => set({ engineSetupOpen }),
+  setNewProjectOpen: (newProjectOpen) => {
+    logAction('ui.action', 'setNewProjectOpen', { open: newProjectOpen })
+    set({ newProjectOpen })
+  },
+  setAudioDelayOpen: (audioDelayOpen) => {
+    logAction('ui.action', 'setAudioDelayOpen', { open: audioDelayOpen })
+    set({ audioDelayOpen })
+  },
+  setSaveHistoryOpen: (saveHistoryOpen) => {
+    logAction('ui.action', 'setSaveHistoryOpen', { open: saveHistoryOpen })
+    set({ saveHistoryOpen })
+  },
+  setCommandPaletteOpen: (commandPaletteOpen) => {
+    logAction('ui.action', 'setCommandPaletteOpen', { open: commandPaletteOpen })
+    set({ commandPaletteOpen })
+  },
+  setShortcutsOpen: (shortcutsOpen) => {
+    logAction('ui.action', 'setShortcutsOpen', { open: shortcutsOpen })
+    set({ shortcutsOpen })
+  },
+  setRelinkMediaOpen: (relinkMediaOpen) => {
+    logAction('ui.action', 'setRelinkMediaOpen', { open: relinkMediaOpen })
+    set({ relinkMediaOpen })
+  },
+  setLyricsImportOpen: (lyricsImportOpen) => {
+    logAction('ui.action', 'setLyricsImportOpen', { open: lyricsImportOpen })
+    set({ lyricsImportOpen })
+  },
+  setLrclibSearchOpen: (lrclibSearchOpen) => {
+    logAction('ui.action', 'setLrclibSearchOpen', { open: lrclibSearchOpen })
+    set({ lrclibSearchOpen })
+  },
+  openResyncDialog: (resyncRange) => {
+    logAction('ui.action', 'openResyncDialog', { resyncRange })
+    set({ resyncRange, resyncOpen: true })
+  },
+  setResyncOpen: (resyncOpen) => {
+    logAction('ui.action', 'setResyncOpen', { open: resyncOpen })
+    set({ resyncOpen })
+  },
+  setExportVideoOpen: (exportVideoOpen) => {
+    logAction('ui.action', 'setExportVideoOpen', { open: exportVideoOpen })
+    set({ exportVideoOpen })
+  },
+  setEngineSetupOpen: (engineSetupOpen) => {
+    logAction('ui.action', 'setEngineSetupOpen', { open: engineSetupOpen })
+    set({ engineSetupOpen })
+  },
   openContextMenu: (contextMenu) => set({ contextMenu }),
   closeContextMenu: () => set({ contextMenu: null }),
 }))

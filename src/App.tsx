@@ -12,11 +12,13 @@ import { SaveHistoryDialog } from '@/components/dialogs/SaveHistoryDialog'
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog'
 import { HomeScreen } from '@/components/home/HomeScreen'
 import { CommandPalette } from '@/components/shell/CommandPalette'
+import { DownloadProgressWidget } from '@/components/shell/DownloadProgressWidget'
 import { StatusBar } from '@/components/shell/StatusBar'
 import { StudioContextMenu } from '@/components/shell/StudioContextMenu'
 import { Titlebar } from '@/components/shell/Titlebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { DockWorkspace } from '@/components/workspace/DockWorkspace'
+import { installActionLogger } from '@/lib/logger'
 import { installStudioShortcuts } from '@/lib/shortcuts'
 import { isTauriRuntime } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
@@ -49,6 +51,11 @@ export function App() {
     return installStudioShortcuts()
   }, [])
 
+  // Install global UI click & error action logger
+  useEffect(() => {
+    return installActionLogger()
+  }, [])
+
   // Global Ctrl/Cmd+N shortcut to open New Project dialog
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -58,7 +65,6 @@ export function App() {
       const ui = useUiStore.getState()
       const anyModalOpen =
         ui.newProjectOpen ||
-        ui.legacyImportOpen ||
         ui.audioDelayOpen ||
         ui.saveHistoryOpen ||
         ui.commandPaletteOpen ||
@@ -201,10 +207,11 @@ export function App() {
       <ShortcutsDialog />
       <CommandPalette />
       <StudioContextMenu />
+      <DownloadProgressWidget />
 
       <Toaster
         theme="dark"
-        position="bottom-right"
+        position="bottom-left"
         toastOptions={{
           classNames: {
             toast: '!bg-popover !border-border !text-popover-foreground !text-xs',

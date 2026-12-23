@@ -20,10 +20,10 @@ fn default_outline_color() -> String {
     "#000000".to_string()
 }
 fn default_outline_px() -> f64 {
-    3.0
+    0.0
 }
 fn default_shadow_px() -> f64 {
-    1.0
+    2.0
 }
 fn default_position() -> String {
     "bottom".to_string()
@@ -146,7 +146,11 @@ pub fn to_ass(doc: &LyricsDoc, width: u32, height: u32, style: &KaraokeStyle) ->
     };
 
     let outline = style.outline_px.clamp(0.0, 12.0);
-    let bg_outline = (outline * 0.85).max(1.0);
+    let bg_outline = if outline > 0.0 {
+        (outline * 0.85).max(0.5)
+    } else {
+        0.0
+    };
     let shadow = style.shadow_px.clamp(0.0, 12.0);
 
     let lead_primary = css_hex_to_ass(&style.active_color, 0x00);
@@ -175,7 +179,7 @@ pub fn to_ass(doc: &LyricsDoc, width: u32, height: u32, style: &KaraokeStyle) ->
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
     );
     out.push_str(&format!(
-        "Style: Lead,{font},{lead_size},{lead_primary},{lead_secondary},{lead_outline},&H80000000,-1,0,0,0,100,100,0,0,1,{outline:.1},{shadow:.1},{align},{margin_lr},{margin_lr},{margin_v},1\n"
+        "Style: Lead,{font},{lead_size},{lead_primary},{lead_secondary},{lead_outline},&H70000000,0,0,0,0,100,100,0,0,1,{outline:.1},{shadow:.1},{align},{margin_lr},{margin_lr},{margin_v},1\n"
     ));
     out.push_str(&format!(
         "Style: Bg,{font},{bg_size},{bg_primary},{bg_secondary},{bg_outline_col},&H90000000,0,-1,0,0,100,100,0,0,1,{bg_outline:.1},{shadow:.1},{align},{margin_lr},{margin_lr},{bg_margin_v},1\n"

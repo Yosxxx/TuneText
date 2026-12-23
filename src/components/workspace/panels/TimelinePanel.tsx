@@ -75,38 +75,45 @@ export function TimelinePanel() {
           style={{ width: headerWidth }}
           className="relative flex shrink-0 flex-col border-r border-[#303030] bg-[#161616] select-none"
         >
-          {trackMeta.map((t) => (
-            <div
-              key={t.key}
-              style={{ height: heights[t.key] }}
-              className={cn(
-                'relative flex items-center justify-between border-b border-[#303030] px-2 text-[10px]',
-                t.key === 'ruler' ? 'bg-[#1B1B1B]' : 'bg-[#161616]',
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className={cn('size-1.5 shrink-0 rounded-full', t.dotClass)} />
-                <span className="truncate font-medium text-foreground/85">{t.label}</span>
-              </div>
-              {t.sub && (
-                <span className="font-timecode shrink-0 rounded bg-[#222222] px-1 py-px text-[9px] text-muted-foreground">
-                  {t.sub}
-                </span>
-              )}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {trackMeta.map((t) => (
+              <div
+                key={t.key}
+                style={{ height: heights[t.key] }}
+                className={cn(
+                  'relative flex items-center justify-between border-b border-[#303030] px-2 text-[10px]',
+                  t.key === 'ruler' ? 'bg-[#1B1B1B]' : 'bg-[#161616]',
+                )}
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className={cn('size-1.5 shrink-0 rounded-full', t.dotClass)} />
+                  <span className="truncate font-medium text-foreground/85">{t.label}</span>
+                </div>
+                {t.sub && (
+                  <span className="font-timecode shrink-0 rounded bg-[#222222] px-1 py-px text-[9px] text-muted-foreground">
+                    {t.sub}
+                  </span>
+                )}
 
-              {/* Bottom resize handle per track */}
-              {t.key !== 'ruler' && (
-                <div
-                  onMouseDown={(e) => startTrackResize(t.key, e)}
-                  onDoubleClick={() =>
-                    setHeights((prev) => ({ ...prev, [t.key]: DEFAULT_TRACK_HEIGHTS[t.key] }))
-                  }
-                  title="Drag to resize track · Double-click to reset"
-                  className="absolute right-0 bottom-0 left-0 h-1 cursor-ns-resize hover:bg-playhead/60"
-                />
-              )}
-            </div>
-          ))}
+                {/* Bottom resize handle per track */}
+                {t.key !== 'ruler' && (
+                  <div
+                    onMouseDown={(e) => startTrackResize(t.key, e)}
+                    onDoubleClick={() =>
+                      setHeights((prev) => ({ ...prev, [t.key]: DEFAULT_TRACK_HEIGHTS[t.key] }))
+                    }
+                    title="Drag to resize track · Double-click to reset"
+                    className="absolute right-0 bottom-0 left-0 h-1 cursor-ns-resize hover:bg-playhead/60"
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Bottom spacer aligned with the Timeline horizontal zoom/scroll bar */}
+          <div className="flex h-4 shrink-0 items-center border-t border-[#303030] bg-[#141414] px-2 text-[9px] text-muted-foreground/70">
+            Zoom / Pan
+          </div>
 
           {/* Right edge resize sash for header column */}
           <div

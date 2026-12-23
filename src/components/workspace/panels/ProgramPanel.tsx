@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import {
   AudioLines,
   Disc3,
@@ -12,8 +20,18 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { soundEngine, soundEngineActiveForStem } from '@/engine/audio/soundEngine'
-import { fmtTimeMs } from '@/lib/format'
+import { fmtTimeMs, lyricFontCss } from '@/lib/format'
+import type { TimingIssue } from '@/lib/issues'
+import { logAction } from '@/lib/logger'
+import { computeWordRenderState, sweepToSyncMode } from '@/lib/lyricSync'
 import { isTauriRuntime, mediaUrl } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
@@ -28,6 +46,16 @@ interface ActiveLineIndices {
   bgIdx: number | null
   nextIdx: number | null
 }
+
+interface WordSpanPair {
+  base: HTMLSpanElement | null
+  overlay: HTMLSpanElement | null
+}
+
+const SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const
+const SCRUB_PAD = 10
+const SCRUB_RULER_BASE = 14
+const SCRUB_TRACK_Y = 23
 
 function getReadyStemSig(): string {
   return `${soundEngine.isReady('mix') ? '1' : '0'}:${soundEngine.isReady('vocals') ? '1' : '0'}`
@@ -73,49 +101,83 @@ function findActiveLineIndices(lines: Line[], ms: number): ActiveLineIndices {
   return { leadIdx, bgIdx, nextIdx }
 }
 
+function getWordEndMs(line: Line, wordIdx: number): number {
+  const words = line.words ?? []
+  const w = words[wordIdx]
+  if (!w) return line.end_ms
+  let nextPlacedStart: number | undefined
+  for (let j = wordIdx + 1; j < words.length; j++) {
+    if (!words[j]._parked) {
+      nextPlacedStart = words[j].start_ms
+      break
+    }
+  }
+  return w.end_ms ?? nextPlacedStart ?? line.end_ms
+}
+
+function parseTimecodeToMs(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const m = trimmed.match(/^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/)
+  if (!m) return null
+  let secs = 0
+  if (m[1] !== undefined && m[2] !== undefined) {
+    secs = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+  } else if (m[1] !== undefined) {
+    secs = Number(m[1]) * 60 + Number(m[3])
+  } else {
+    secs = Number(m[3])
+  }
+  return Number.isFinite(secs) ? Math.round(secs * 1000) : null
+}
+
+function readCssToken(name: string, fallback: string): string {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return fallback
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return val || fallback
+}
+
 function applyLineSweepToRefs(
   line: Line | null,
   ms: number,
   style: KaraokeStyle,
-  spanRefs: Array<HTMLSpanElement | null>,
+  spanPairs: Array<WordSpanPair | undefined>,
   fallbackEl: HTMLDivElement | null,
 ): void {
   if (!line) return
+  const baseColor = style.base_color || '#FFFFFF'
+  const activeColor = style.active_color || '#FACC15'
+  const mode = sweepToSyncMode(style.sweep)
   const words = line.words ?? []
 
   if (words.length === 0) {
     if (fallbackEl) {
-      const progress =
-        line.end_ms > line.start_ms
-          ? Math.max(0, Math.min(1, (ms - line.start_ms) / (line.end_ms - line.start_ms)))
-          : 1
-      fallbackEl.style.color = progress > 0.05 ? style.active_color : style.base_color
+      const isActive = ms >= line.start_ms && ms < line.end_ms
+      fallbackEl.style.color = isActive ? activeColor : baseColor
     }
     return
   }
 
   for (let idx = 0; idx < words.length; idx++) {
-    const span = spanRefs[idx]
-    if (!span) continue
+    const pair = spanPairs[idx]
+    if (!pair) continue
     const w = words[idx]
-    let nextPlacedStart: number | undefined
-    for (let j = idx + 1; j < words.length; j++) {
-      if (!words[j]._parked) {
-        nextPlacedStart = words[j].start_ms
-        break
+    const wEnd = getWordEndMs(line, idx)
+    const state = computeWordRenderState(w, wEnd, ms, mode, baseColor, activeColor)
+
+    if (mode === 'word') {
+      if (pair.base) {
+        pair.base.style.color = state.color
+      }
+    } else {
+      if (pair.base) {
+        pair.base.style.color = baseColor
+      }
+      if (pair.overlay) {
+        pair.overlay.style.color = activeColor
+        pair.overlay.style.clipPath = `inset(0 ${100 - state.fillPct}% 0 0)`
       }
     }
-    const wEnd = w.end_ms ?? nextPlacedStart ?? line.end_ms
-    const dur = Math.max(1, wEnd - w.start_ms)
-    const rawProgress = (ms - w.start_ms) / dur
-    const pct =
-      style.sweep === 'k'
-        ? ms >= w.start_ms
-          ? 100
-          : 0
-        : Math.max(0, Math.min(100, rawProgress * 100))
-
-    span.style.backgroundImage = `linear-gradient(90deg, ${style.active_color} ${pct}%, ${style.base_color} ${pct}%)`
   }
 }
 
@@ -125,6 +187,7 @@ export function ProgramPanel() {
   const mediaServerPort = useProjectStore((s) => s.mediaServerPort)
 
   const doc = useEditorStore((s) => s.doc)
+  const issues = useEditorStore((s) => s.issues)
   const selectLine = useEditorStore((s) => s.selectLine)
 
   const isPlaying = usePlaybackStore((s) => s.isPlaying)
@@ -135,18 +198,26 @@ export function ProgramPanel() {
   const setIsPlaying = usePlaybackStore((s) => s.setIsPlaying)
   const togglePlay = usePlaybackStore((s) => s.togglePlay)
   const seekTo = usePlaybackStore((s) => s.seekTo)
+  const setPlaybackRate = usePlaybackStore((s) => s.setPlaybackRate)
 
   const karaokePreview = useUiStore((s) => s.karaokePreview)
   const toggleKaraokePreview = useUiStore((s) => s.toggleKaraokePreview)
   const openContextMenu = useUiStore((s) => s.openContextMenu)
 
   const mediaRef = useRef<HTMLMediaElement | null>(null)
-  const timecodeRef = useRef<HTMLSpanElement | null>(null)
+  const tcInputRef = useRef<HTMLInputElement | null>(null)
+  const scrubBoxRef = useRef<HTMLDivElement | null>(null)
+  const scrubCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const scrubFillRef = useRef<HTMLDivElement | null>(null)
+  const scrubPlayheadRef = useRef<HTMLDivElement | null>(null)
+  const scrubTipRef = useRef<HTMLDivElement | null>(null)
+  const scrubDraggingRef = useRef(false)
   const startedStemsSigRef = useRef<string | null>(null)
+  const startedRateRef = useRef<number>(1)
   const lastLoopWrapPerfRef = useRef<number>(-Infinity)
 
-  const leadWordRefs = useRef<Array<HTMLSpanElement | null>>([])
-  const bgWordRefs = useRef<Array<HTMLSpanElement | null>>([])
+  const leadWordRefs = useRef<Array<WordSpanPair | undefined>>([])
+  const bgWordRefs = useRef<Array<WordSpanPair | undefined>>([])
   const leadFallbackRef = useRef<HTMLDivElement | null>(null)
   const bgFallbackRef = useRef<HTMLDivElement | null>(null)
 
@@ -183,14 +254,146 @@ export function ProgramPanel() {
 
   const linesRef = useRef(lines)
   linesRef.current = lines
+  const issuesRef = useRef<TimingIssue[]>(issues)
+  issuesRef.current = issues
+  const durationMsRef = useRef(durationMs)
+  durationMsRef.current = durationMs
   const kStyleRef = useRef(kStyle)
   kStyleRef.current = kStyle
   const activeIndicesRef = useRef(activeIndices)
   activeIndicesRef.current = activeIndices
 
+  const drawScrubBar = useCallback(() => {
+    const box = scrubBoxRef.current
+    const cv = scrubCanvasRef.current
+    if (!box || !cv) return
+    const w = box.clientWidth
+    const h = box.clientHeight
+    if (!w || !h) return
+
+    const ctx = typeof cv.getContext === 'function' ? cv.getContext('2d') : null
+    if (!ctx) return
+
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+    const targetW = Math.round(w * dpr)
+    const targetH = Math.round(h * dpr)
+    if (cv.width !== targetW || cv.height !== targetH) {
+      cv.width = targetW
+      cv.height = targetH
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, w, h)
+
+    const tw = Math.max(1, w - SCRUB_PAD * 2)
+    const durSec = Math.max(0.001, durationMsRef.current / 1000)
+    const pps = tw / durSec
+    const xAtSec = (sec: number) => SCRUB_PAD + sec * pps
+
+    const mutedFg = readCssToken('--muted-foreground', '#9A9A9A')
+    const trackBg = readCssToken('--secondary', '#282828')
+    const errCol = readCssToken('--status-err', '#F43F5E')
+    const warnCol = readCssToken('--status-warn', '#F59E0B')
+    const lineTickCol = readCssToken('--playhead', '#60A5FA')
+    const cardBg = readCssToken('--card', '#1E1E1E')
+
+    // Adaptive ruler ticks (Premiere-style fine ticks)
+    const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300]
+    const major = steps.find((s) => s * pps >= 56) ?? 300
+    const minor = major / 5
+
+    if (minor * pps >= 5) {
+      ctx.strokeStyle = mutedFg
+      ctx.globalAlpha = 0.4
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      for (let t = 0; t <= durSec + 0.001; t += minor) {
+        const px = Math.round(xAtSec(t)) + 0.5
+        ctx.moveTo(px, SCRUB_RULER_BASE - 4)
+        ctx.lineTo(px, SCRUB_RULER_BASE)
+      }
+      ctx.stroke()
+    }
+
+    ctx.globalAlpha = 0.85
+    ctx.strokeStyle = mutedFg
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    for (let t = 0; t <= durSec + 0.001; t += major) {
+      const px = Math.round(xAtSec(t)) + 0.5
+      ctx.moveTo(px, SCRUB_RULER_BASE - 8)
+      ctx.lineTo(px, SCRUB_RULER_BASE)
+    }
+    ctx.stroke()
+
+    // Flat track
+    ctx.globalAlpha = 1
+    ctx.fillStyle = trackBg
+    ctx.beginPath()
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(SCRUB_PAD, SCRUB_TRACK_Y - 2, tw, 4, 2)
+    } else {
+      ctx.rect(SCRUB_PAD, SCRUB_TRACK_Y - 2, tw, 4)
+    }
+    ctx.fill()
+
+    // Lyric line tick markers (amber/red for lines with issues)
+    const currentLines = linesRef.current
+    if (currentLines.length > 0) {
+      const sevMap = new Map<number, 'error' | 'warning'>()
+      for (const issue of issuesRef.current) {
+        if (sevMap.get(issue.lineIdx) !== 'error') {
+          sevMap.set(issue.lineIdx, issue.severity)
+        }
+      }
+      for (let i = 0; i < currentLines.length; i++) {
+        const l = currentLines[i]
+        const sev = sevMap.get(i)
+        const px = Math.max(
+          SCRUB_PAD,
+          Math.min(w - SCRUB_PAD, Math.round(xAtSec(l.start_ms / 1000))),
+        )
+        if (sev) {
+          ctx.fillStyle = sev === 'error' ? errCol : warnCol
+          ctx.globalAlpha = 1
+          ctx.fillRect(px, SCRUB_TRACK_Y - 5, 2, 10)
+        } else {
+          ctx.fillStyle = lineTickCol
+          ctx.globalAlpha = 0.6
+          ctx.fillRect(px, SCRUB_TRACK_Y - 3, 1, 6)
+          ctx.globalAlpha = 1
+        }
+      }
+    }
+
+    // Round end caps
+    ctx.strokeStyle = mutedFg
+    ctx.lineWidth = 1.5
+    ctx.fillStyle = cardBg
+    for (const cx of [SCRUB_PAD - 1, w - SCRUB_PAD + 1]) {
+      ctx.beginPath()
+      ctx.arc(cx, SCRUB_TRACK_Y, 4, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    }
+  }, [])
+
   const syncVisualsToClock = useCallback((ms: number) => {
-    if (timecodeRef.current) {
-      timecodeRef.current.textContent = fmtTimeMs(ms)
+    const tcEl = tcInputRef.current
+    if (tcEl && (typeof document === 'undefined' || document.activeElement !== tcEl)) {
+      tcEl.value = fmtTimeMs(ms)
+    }
+
+    const box = scrubBoxRef.current
+    if (box) {
+      const tw = Math.max(1, box.clientWidth - SCRUB_PAD * 2)
+      const dur = durationMsRef.current
+      const f = dur > 0 ? Math.max(0, Math.min(1, ms / dur)) : 0
+      if (scrubPlayheadRef.current) {
+        scrubPlayheadRef.current.style.transform = `translateX(${SCRUB_PAD + f * tw}px)`
+      }
+      if (scrubFillRef.current) {
+        scrubFillRef.current.style.width = `${f * tw}px`
+      }
     }
 
     const currentLines = linesRef.current
@@ -236,7 +439,20 @@ export function ProgramPanel() {
     syncVisualsToClock(usePlaybackStore.getState().getClockMs())
   }, [lines, kStyle, activeIndices.leadIdx, activeIndices.bgIdx, syncVisualsToClock])
 
-  // Keep HTMLMediaElement muted when soundEngine is active for the stem & handle mid-playback handoff
+  // Redraw scrub canvas on ResizeObserver & data changes
+  useEffect(() => {
+    drawScrubBar()
+    const box = scrubBoxRef.current
+    if (!box || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      drawScrubBar()
+      syncVisualsToClock(usePlaybackStore.getState().getClockMs())
+    })
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [lines, issues, durationMs, drawScrubBar, syncVisualsToClock])
+
+  // Keep HTMLMediaElement muted when soundEngine is active & handle mid-playback stem/rate changes
   useEffect(() => {
     const syncAudioHandoff = () => {
       const pb = usePlaybackStore.getState()
@@ -255,9 +471,11 @@ export function ProgramPanel() {
             pb.stemMode === 'blend' &&
             enginePlaying &&
             startedStemsSigRef.current !== readySig
-          if (!enginePlaying || needsBlendResync) {
+          const rateChanged = enginePlaying && startedRateRef.current !== pb.playbackRate
+          if (!enginePlaying || needsBlendResync || rateChanged) {
             soundEngine.playFrom(pb.getClockMs(), pb.playbackRate)
             startedStemsSigRef.current = soundEngine.getPlaybackMs() !== null ? readySig : null
+            startedRateRef.current = pb.playbackRate
           }
         } else {
           if (soundEngine.getPlaybackMs() !== null) {
@@ -293,6 +511,7 @@ export function ProgramPanel() {
       const readySig = getReadyStemSig()
       soundEngine.playFrom(targetMs, pb.playbackRate)
       startedStemsSigRef.current = soundEngine.getPlaybackMs() !== null ? readySig : null
+      startedRateRef.current = pb.playbackRate
     }
   }, [seekNonce, hasRealMediaStream])
 
@@ -331,6 +550,7 @@ export function ProgramPanel() {
       const readySig = getReadyStemSig()
       soundEngine.playFrom(startMs, pbStart.playbackRate)
       startedStemsSigRef.current = soundEngine.getPlaybackMs() !== null ? readySig : null
+      startedRateRef.current = pbStart.playbackRate
     }
 
     let rafId = 0
@@ -407,19 +627,142 @@ export function ProgramPanel() {
         if (lines[i].start_ms < currentMs - 150) {
           seekTo(lines[i].start_ms)
           selectLine(i, 0)
+          logAction('program', 'jumpPreviousLine', { lineIdx: i })
           return
         }
       }
       seekTo(lines[0].start_ms)
       selectLine(0, 0)
+      logAction('program', 'jumpPreviousLine', { lineIdx: 0 })
     } else {
       for (let i = 0; i < lines.length; i++) {
         if (lines[i].start_ms > currentMs + 100) {
           seekTo(lines[i].start_ms)
           selectLine(i, 0)
+          logAction('program', 'jumpNextLine', { lineIdx: i })
           return
         }
       }
+    }
+  }
+
+  const scrubMsFromClientX = (clientX: number): number => {
+    const box = scrubBoxRef.current
+    if (!box) return 0
+    const rect = box.getBoundingClientRect()
+    const tw = Math.max(1, box.clientWidth - SCRUB_PAD * 2)
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left - SCRUB_PAD) / tw))
+    return Math.round(frac * durationMsRef.current)
+  }
+
+  const handleScrubPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    scrubDraggingRef.current = true
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    const ms = scrubMsFromClientX(e.clientX)
+    seekTo(ms)
+    if (!usePlaybackStore.getState().isPlaying) {
+      soundEngine.scrubGrain(ms, 70)
+    }
+  }
+
+  const handleScrubPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const box = scrubBoxRef.current
+    const tip = scrubTipRef.current
+    const ms = scrubMsFromClientX(e.clientX)
+
+    if (box && tip) {
+      const rect = box.getBoundingClientRect()
+      const relX = Math.max(16, Math.min(rect.width - 16, e.clientX - rect.left))
+      tip.textContent = fmtTimeMs(ms)
+      tip.style.display = 'block'
+      tip.style.left = `${relX}px`
+    }
+
+    if (scrubDraggingRef.current) {
+      seekTo(ms)
+      if (!usePlaybackStore.getState().isPlaying) {
+        soundEngine.scrubGrain(ms, 70)
+      }
+    }
+  }
+
+  const handleScrubPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!scrubDraggingRef.current) return
+    scrubDraggingRef.current = false
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId)
+    } catch {
+      // ignore if capture was already released
+    }
+    logAction('program', 'scrubBarSeek', { ms: Math.round(usePlaybackStore.getState().getClockMs()) })
+  }
+
+  const handleScrubPointerLeave = () => {
+    if (!scrubDraggingRef.current && scrubTipRef.current) {
+      scrubTipRef.current.style.display = 'none'
+    }
+  }
+
+  const handleTimecodePointerDown = (e: ReactPointerEvent<HTMLInputElement>) => {
+    const el = tcInputRef.current
+    if (!el || e.button !== 0 || document.activeElement === el) return
+    e.preventDefault()
+
+    let lastX = e.clientX
+    let moved = false
+    let curMs = usePlaybackStore.getState().getClockMs()
+    if (usePlaybackStore.getState().isPlaying) {
+      setIsPlaying(false)
+    }
+    if (typeof document !== 'undefined') {
+      document.body.style.cursor = 'ew-resize'
+    }
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - lastX
+      lastX = ev.clientX
+      if (!dx) return
+      moved = true
+      const per = ev.ctrlKey || ev.altKey ? 100 : ev.shiftKey ? 10 : 1
+      curMs = Math.max(0, Math.min(durationMsRef.current, curMs + dx * per))
+      seekTo(curMs)
+      soundEngine.scrubGrain(curMs, 70)
+      if (tcInputRef.current) {
+        tcInputRef.current.value = fmtTimeMs(curMs)
+      }
+    }
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      if (typeof document !== 'undefined') {
+        document.body.style.cursor = ''
+      }
+      if (!moved) {
+        el.focus()
+        el.select()
+      } else {
+        logAction('program', 'scrubTimecode', { ms: Math.round(curMs) })
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const commitTimecodeInput = () => {
+    const el = tcInputRef.current
+    if (!el) return
+    const parsed = parseTimecodeToMs(el.value)
+    if (parsed !== null) {
+      const clamped = Math.max(0, Math.min(durationMsRef.current, parsed))
+      seekTo(clamped)
+      logAction('program', 'editTimecode', { ms: clamped })
+      el.value = fmtTimeMs(clamped)
+    } else {
+      el.value = fmtTimeMs(usePlaybackStore.getState().getClockMs())
     }
   }
 
@@ -449,6 +792,8 @@ export function ProgramPanel() {
   const nextLead = activeIndices.nextIdx !== null ? lines[activeIndices.nextIdx] ?? null : null
   const initialClockMs = usePlaybackStore.getState().getClockMs()
   const initialMuted = soundEngineActiveForStem(stemMode)
+  const syncMode = sweepToSyncMode(kStyle.sweep)
+  const previewBaseColor = kStyle.base_color || '#FFFFFF'
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-surface-recessed">
@@ -461,8 +806,8 @@ export function ProgramPanel() {
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#141414] p-3"
       >
         <div
-          style={{ aspectRatio: aspect }}
-          className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded border border-border/80 bg-[#1A1A1A] shadow-2xl"
+          style={{ aspectRatio: aspect, border: 'none' }}
+          className="relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded bg-[#1A1A1A] shadow-2xl"
         >
           {/* Video OR Audio-Only Studio Backdrop */}
           {isVideo && mediaSrc ? (
@@ -507,7 +852,7 @@ export function ProgramPanel() {
                 />
               )}
 
-              {/* Blurred Ambient Album Art Stage */}
+              {/* Clean Ambient Album Art Stage (no dark dimming overlay) */}
               {project.sequence.audio_bg_style !== 'solid' && (
                 <div className="pointer-events-none absolute inset-0 overflow-hidden">
                   {coverSrc && !coverError ? (
@@ -518,14 +863,13 @@ export function ProgramPanel() {
                       className={cn(
                         'size-full scale-125 object-cover',
                         project.sequence.audio_bg_style === 'blurred-art'
-                          ? 'opacity-40 blur-2xl saturate-125'
-                          : 'opacity-15 blur-xl',
+                          ? 'opacity-45 blur-2xl saturate-125'
+                          : 'opacity-20 blur-xl',
                       )}
                     />
                   ) : (
                     <div className="size-full bg-[radial-gradient(circle_at_30%_25%,rgba(59,130,246,0.22),transparent_55%),radial-gradient(circle_at_75%_75%,rgba(16,185,129,0.16),transparent_50%)]" />
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-b from-[#141414]/30 via-[#141414]/45 to-[#141414]/80" />
                 </div>
               )}
 
@@ -536,10 +880,10 @@ export function ProgramPanel() {
                     src={coverSrc}
                     alt={project.meta.title || project.name}
                     onError={() => setCoverError(true)}
-                    className="size-28 rounded-lg border border-white/15 object-cover shadow-2xl sm:size-32"
+                    className="size-28 rounded-lg object-cover shadow-2xl sm:size-32"
                   />
                 ) : (
-                  <div className="flex size-24 items-center justify-center rounded-xl border border-white/10 bg-card/75 shadow-2xl backdrop-blur-md">
+                  <div className="flex size-24 items-center justify-center rounded-xl bg-card/75 shadow-2xl backdrop-blur-md">
                     <Disc3
                       className={cn(
                         'size-10 text-playhead/85',
@@ -549,10 +893,10 @@ export function ProgramPanel() {
                   </div>
                 )}
                 <div className="max-w-[260px]">
-                  <div className="truncate text-xs font-semibold text-white/95">
+                  <div className="truncate text-xs font-medium text-white">
                     {project.meta.title || project.name}
                   </div>
-                  <div className="truncate text-[11px] text-white/60">
+                  <div className="truncate text-[11px] text-white/80">
                     {project.meta.artist || 'Audio Stage'}
                   </div>
                 </div>
@@ -560,9 +904,10 @@ export function ProgramPanel() {
             </>
           )}
 
-          {/* Live Karaoke Overlay Preview */}
+          {/* Live Karaoke Overlay Preview (normal typography, zero borders, zero dimming) */}
           {karaokePreview && (
             <div
+              data-testid="program-lyrics-overlay"
               className={cn(
                 'pointer-events-none absolute inset-0 z-20 flex flex-col items-center px-5 text-center',
                 overlayPosClass,
@@ -570,9 +915,13 @@ export function ProgramPanel() {
               style={{
                 paddingTop: `${kStyle.margin_v_pct}%`,
                 paddingBottom: `${kStyle.margin_v_pct}%`,
+                border: 'none',
               }}
             >
-              <div className="flex max-w-[92%] flex-col items-center gap-1">
+              <div
+                className="flex max-w-[92%] flex-col items-center gap-1"
+                style={{ border: 'none' }}
+              >
                 {activeBg && (
                   <KaraokeLinePreview
                     line={activeBg}
@@ -592,16 +941,27 @@ export function ProgramPanel() {
                     fallbackRef={leadFallbackRef}
                   />
                 ) : (
-                  <span className="text-[11px] font-medium text-white/25">
+                  <span
+                    className="text-[11px] font-normal"
+                    style={{
+                      fontWeight: 400,
+                      color: previewBaseColor,
+                      whiteSpace: 'pre-wrap',
+                    }}
+                  >
                     {lines.length > 0 ? '• • •' : 'No synced lines yet'}
                   </span>
                 )}
                 {kStyle.show_next_line && nextLead && (
                   <div
-                    className="truncate text-white/45"
+                    className="truncate font-normal"
                     style={{
-                      fontFamily: kStyle.font_family,
+                      fontFamily: lyricFontCss(kStyle.font_family),
                       fontSize: `${Math.round(13 * kStyle.font_scale)}px`,
+                      fontWeight: 400,
+                      color: previewBaseColor,
+                      whiteSpace: 'pre-wrap',
+                      border: 'none',
                     }}
                   >
                     {nextLead.text}
@@ -615,32 +975,152 @@ export function ProgramPanel() {
           <div className="pointer-events-none absolute top-2 left-2 z-20 flex items-center gap-1">
             <Badge
               variant="secondary"
-              className="font-timecode border-white/10 bg-[#1C1C1C]/80 text-[9px] text-white/75 backdrop-blur-xs"
+              className="font-timecode border-0 bg-[#1C1C1C]/80 text-[9px] text-white/90 backdrop-blur-xs"
             >
               {project.sequence.preset.toUpperCase()}
             </Badge>
             <Badge
               variant="secondary"
-              className="border-white/10 bg-[#1C1C1C]/80 text-[9px] text-white/75 backdrop-blur-xs"
+              className="border-0 bg-[#1C1C1C]/80 text-[9px] text-white/90 backdrop-blur-xs"
             >
-              {kStyle.sweep === 'kf' ? '\\kf Sweep' : '\\k Instant'}
+              {syncMode === 'word' ? 'Highlight by Word' : 'Karaoke Mode'}
             </Badge>
           </div>
         </div>
       </div>
 
-      {/* Transport Bar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-t border-border bg-card px-2.5">
-        {/* Left: Timecode Readout */}
-        <div className="flex items-center gap-1.5">
-          <span
-            ref={timecodeRef}
-            className="font-timecode rounded border border-border bg-surface-recessed px-2 py-0.5 text-xs font-medium text-timecode"
+      {/* Time Bar + Interactive Scrub Bar */}
+      <div className="flex shrink-0 flex-col gap-0.5 border-t border-border bg-card px-3 pt-1.5">
+        <div className="flex items-center gap-2">
+          <input
+            ref={tcInputRef}
+            type="text"
+            aria-label="Current playback timecode"
+            defaultValue={fmtTimeMs(initialClockMs)}
+            spellCheck={false}
+            autoComplete="off"
+            title="Drag left/right to scrub by milliseconds (1 ms/px, Shift = 10 ms/px, Ctrl/Alt = 100 ms/px). Click to type a time."
+            onPointerDown={handleTimecodePointerDown}
+            onBlur={commitTimecodeInput}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              const el = tcInputRef.current
+              if (!el) return
+              if (e.key === 'Enter') {
+                commitTimecodeInput()
+                el.blur()
+              } else if (e.key === 'Escape') {
+                el.value = fmtTimeMs(usePlaybackStore.getState().getClockMs())
+                el.blur()
+              } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault()
+                const step = e.ctrlKey || e.altKey ? 100 : e.shiftKey ? 10 : 1
+                const nextMs = Math.max(
+                  0,
+                  Math.min(
+                    durationMsRef.current,
+                    usePlaybackStore.getState().getClockMs() + (e.key === 'ArrowUp' ? step : -step),
+                  ),
+                )
+                seekTo(nextMs)
+                soundEngine.scrubGrain(nextMs, 70)
+                el.value = fmtTimeMs(nextMs)
+              }
+            }}
+            className="font-timecode h-6 w-[4.65rem] cursor-ew-resize rounded border border-transparent bg-transparent px-1 text-center text-xs font-medium text-timecode tabular-nums outline-none hover:bg-surface-recessed focus:cursor-text focus:border-border focus:bg-surface-recessed"
+          />
+
+          <span className="flex-1" />
+
+          <Select
+            value={String(playbackRate)}
+            onValueChange={(val) => {
+              const next = Number(val)
+              if (Number.isFinite(next)) {
+                setPlaybackRate(next)
+              }
+            }}
           >
-            {fmtTimeMs(initialClockMs)}
+            <SelectTrigger
+              size="sm"
+              className="font-timecode w-[4.25rem] shrink-0"
+              aria-label="Playback speed"
+              title="Playback speed (0.5× to 2×)"
+            >
+              <SelectValue>{`${playbackRate}×`}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {SPEED_OPTIONS.map((rate) => (
+                <SelectItem key={rate} value={String(rate)}>
+                  {`${rate}×`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <span
+            data-testid="program-duration"
+            title="Total duration"
+            className="font-timecode min-w-[5.25rem] text-right text-xs text-muted-foreground tabular-nums"
+          >
+            {fmtTimeMs(durationMs)}
           </span>
+        </div>
+
+        {/* Interactive Canvas Scrub Bar */}
+        <div
+          ref={scrubBoxRef}
+          data-testid="program-scrub-bar"
+          role="slider"
+          aria-label="Playback scrub bar"
+          aria-valuemin={0}
+          aria-valuemax={durationMs}
+          aria-valuenow={Math.round(initialClockMs)}
+          title="Click or drag to scrub. Ticks mark each lyric line (amber/red = timing issue)"
+          onPointerDown={handleScrubPointerDown}
+          onPointerMove={handleScrubPointerMove}
+          onPointerUp={handleScrubPointerUp}
+          onPointerCancel={handleScrubPointerUp}
+          onPointerLeave={handleScrubPointerLeave}
+          className="relative h-8 w-full cursor-pointer select-none"
+        >
+          <canvas ref={scrubCanvasRef} className="pointer-events-none absolute inset-0 size-full" />
+          <div
+            ref={scrubFillRef}
+            className="pointer-events-none absolute rounded-full bg-playhead/80"
+            style={{
+              left: `${SCRUB_PAD}px`,
+              top: `${SCRUB_TRACK_Y - 2}px`,
+              height: '4px',
+              width: '0px',
+            }}
+          />
+          <div
+            ref={scrubPlayheadRef}
+            className="pointer-events-none absolute top-0 bottom-0 left-0 z-10 w-0"
+            style={{ transform: `translateX(${SCRUB_PAD}px)` }}
+          >
+            <div className="absolute top-[13px] bottom-[6px] -left-px w-0.5 bg-timecode/80" />
+            <div
+              className="absolute top-0.5 -left-[5px] h-3 w-[10px] rounded-t-xs bg-timecode"
+              style={{ clipPath: 'polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%)' }}
+            />
+          </div>
+          <div
+            ref={scrubTipRef}
+            className="font-timecode pointer-events-none absolute -top-6 z-20 hidden -translate-x-1/2 rounded border border-border bg-popover px-1.5 py-0.5 text-[10px] text-popover-foreground shadow-md"
+          />
+        </div>
+      </div>
+
+      {/* Transport Bar */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 bg-card px-2.5 pb-0.5">
+        {/* Left: Active mode badge */}
+        <div className="flex items-center gap-1.5">
           <span className="font-timecode hidden text-[10px] text-muted-foreground sm:inline">
-            / {fmtTimeMs(durationMs)}
+            {project.sequence.width && project.sequence.height
+              ? `${project.sequence.width}×${project.sequence.height}`
+              : project.sequence.preset.toUpperCase()}
           </span>
         </div>
 
@@ -657,7 +1137,11 @@ export function ProgramPanel() {
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={() => seekTo(Math.max(0, usePlaybackStore.getState().getClockMs() - 2000))}
+            onClick={() => {
+              const target = Math.max(0, usePlaybackStore.getState().getClockMs() - 2000)
+              seekTo(target)
+              logAction('program', 'seekBack2s', { ms: target })
+            }}
             title="Back 2 seconds"
           >
             <RotateCcw className="size-3" />
@@ -665,7 +1149,10 @@ export function ProgramPanel() {
           <Button
             variant="default"
             size="icon-sm"
-            onClick={togglePlay}
+            onClick={() => {
+              togglePlay()
+              logAction('program', 'togglePlay', { playing: !isPlaying })
+            }}
             className="mx-1 size-7 rounded-full"
             title="Play / Pause (Space)"
           >
@@ -674,9 +1161,11 @@ export function ProgramPanel() {
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={() =>
-              seekTo(Math.min(durationMs, usePlaybackStore.getState().getClockMs() + 2000))
-            }
+            onClick={() => {
+              const target = Math.min(durationMs, usePlaybackStore.getState().getClockMs() + 2000)
+              seekTo(target)
+              logAction('program', 'seekFwd2s', { ms: target })
+            }}
             title="Forward 2 seconds"
           >
             <RotateCw className="size-3" />
@@ -724,29 +1213,33 @@ function KaraokeLinePreview({
   initialMs: number
   style: KaraokeStyle
   isBg?: boolean
-  spanRefs: MutableRefObject<Array<HTMLSpanElement | null>>
+  spanRefs: MutableRefObject<Array<WordSpanPair | undefined>>
   fallbackRef: MutableRefObject<HTMLDivElement | null>
 }) {
   const words = line.words ?? []
   const basePx = Math.round((isBg ? 15 : 19) * style.font_scale)
-  const textShadow = `0 1px ${Math.max(2, style.outline_px * 2)}px ${style.outline_color}, 0 0 ${style.outline_px}px ${style.outline_color}`
+  const baseColor = style.base_color || '#FFFFFF'
+  const activeColor = style.active_color || '#FACC15'
+  const mode = sweepToSyncMode(style.sweep)
+  const subtleShadow =
+    style.shadow_px > 0 ? '0 1px 4px rgba(0, 0, 0, 0.65)' : 'none'
 
   spanRefs.current.length = words.length
 
   if (words.length === 0) {
-    const progress =
-      line.end_ms > line.start_ms
-        ? Math.max(0, Math.min(1, (initialMs - line.start_ms) / (line.end_ms - line.start_ms)))
-        : 1
+    const isActive = initialMs >= line.start_ms && initialMs < line.end_ms
     return (
       <div
         ref={fallbackRef}
-        className={cn('font-semibold leading-snug', isBg && 'italic opacity-85')}
+        className={cn('font-normal leading-snug', isBg && 'italic')}
         style={{
-          fontFamily: style.font_family,
+          fontFamily: lyricFontCss(style.font_family),
           fontSize: `${basePx}px`,
-          color: progress > 0.05 ? style.active_color : style.base_color,
-          textShadow,
+          fontWeight: 400,
+          whiteSpace: 'pre-wrap',
+          color: isActive ? activeColor : baseColor,
+          textShadow: subtleShadow,
+          border: 'none',
         }}
       >
         {line.text}
@@ -757,41 +1250,83 @@ function KaraokeLinePreview({
   return (
     <div
       className={cn(
-        'flex flex-wrap justify-center font-semibold leading-snug',
-        isBg && 'italic opacity-85',
+        'flex flex-wrap justify-center font-normal leading-snug',
+        isBg && 'italic',
       )}
       style={{
-        fontFamily: style.font_family,
+        fontFamily: lyricFontCss(style.font_family),
         fontSize: `${basePx}px`,
-        textShadow,
+        fontWeight: 400,
+        whiteSpace: 'pre-wrap',
+        border: 'none',
       }}
     >
       {words.map((w, idx) => {
-        const nextPlaced = words.slice(idx + 1).find((nw) => !nw._parked)
-        const wEnd = w.end_ms ?? nextPlaced?.start_ms ?? line.end_ms
-        const dur = Math.max(1, wEnd - w.start_ms)
-        const rawProgress = (initialMs - w.start_ms) / dur
-        const pct =
-          style.sweep === 'k'
-            ? initialMs >= w.start_ms
-              ? 100
-              : 0
-            : Math.max(0, Math.min(100, rawProgress * 100))
+        const wEnd = getWordEndMs(line, idx)
+        const state = computeWordRenderState(w, wEnd, initialMs, mode, baseColor, activeColor)
+
+        if (mode === 'word') {
+          return (
+            <span
+              key={`${idx}-${w.start_ms}`}
+              ref={(el) => {
+                spanRefs.current[idx] = { base: el, overlay: null }
+              }}
+              className="font-normal"
+              style={{
+                fontWeight: 400,
+                whiteSpace: 'pre-wrap',
+                color: state.color,
+                textShadow: subtleShadow,
+                border: 'none',
+              }}
+            >
+              {w.text}
+            </span>
+          )
+        }
 
         return (
           <span
             key={`${idx}-${w.start_ms}`}
-            ref={(el) => {
-              spanRefs.current[idx] = el
-            }}
-            className="whitespace-pre"
+            className="relative inline-block font-normal"
             style={{
-              backgroundImage: `linear-gradient(90deg, ${style.active_color} ${pct}%, ${style.base_color} ${pct}%)`,
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
+              fontWeight: 400,
+              whiteSpace: 'pre-wrap',
+              border: 'none',
             }}
           >
-            {w.text}
+            <span
+              ref={(el) => {
+                const prev = spanRefs.current[idx] ?? { base: null, overlay: null }
+                spanRefs.current[idx] = { base: el, overlay: prev.overlay }
+              }}
+              style={{
+                color: baseColor,
+                fontWeight: 400,
+                whiteSpace: 'pre-wrap',
+                textShadow: subtleShadow,
+              }}
+            >
+              {w.text}
+            </span>
+            <span
+              aria-hidden="true"
+              ref={(el) => {
+                const prev = spanRefs.current[idx] ?? { base: null, overlay: null }
+                spanRefs.current[idx] = { base: prev.base, overlay: el }
+              }}
+              className="pointer-events-none absolute inset-0 select-none"
+              style={{
+                color: activeColor,
+                fontWeight: 400,
+                whiteSpace: 'pre-wrap',
+                textShadow: 'none',
+                clipPath: `inset(0 ${100 - state.fillPct}% 0 0)`,
+              }}
+            >
+              {w.text}
+            </span>
           </span>
         )
       })}

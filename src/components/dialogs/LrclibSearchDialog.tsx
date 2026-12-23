@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, Check, Disc3, Download, Loader2, Music2, Search } from 'lucide-react'
+import { AlertCircle, Check, Disc3, Download, Info, Loader2, Music2, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { fmtDurationShort } from '@/lib/format'
+import { logAction, logError } from '@/lib/logger'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { useProjectStore } from '@/store/projectStore'
 import type { LrclibTrack } from '@/types/jobs'
@@ -54,6 +55,10 @@ export function LrclibSearchDialog({ open, onOpenChange }: LrclibSearchDialogPro
     setHasSearched(false)
     setImportingKey(null)
     setError(null)
+    logAction('lrclib', 'openDialog', {
+      title: meta?.title ?? '',
+      artist: meta?.artist ?? '',
+    })
   }, [open])
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -72,6 +77,7 @@ export function LrclibSearchDialog({ open, onOpenChange }: LrclibSearchDialogPro
       return
     }
 
+    logAction('lrclib', 'search', { query: q, trackName: t, artistName: a })
     setError(null)
     setSearching(true)
     setHasSearched(true)
@@ -82,7 +88,9 @@ export function LrclibSearchDialog({ open, onOpenChange }: LrclibSearchDialogPro
         artistName: a,
       })
       setResults(tracks)
+      logAction('lrclib', 'searchResults', { count: tracks.length })
     } catch (err) {
+      logError('lrclib', 'search', err)
       setResults([])
       setError(`Search failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -99,12 +107,20 @@ export function LrclibSearchDialog({ open, onOpenChange }: LrclibSearchDialogPro
     if (!payload) return
 
     const key = `${track.id}:${kind}`
+    logAction('lrclib', 'importTrack', {
+      trackId: track.id,
+      kind,
+      trackName: track.trackName,
+      artistName: track.artistName,
+    })
     setError(null)
     setImportingKey(key)
     try {
       await useProjectStore.getState().importLyricsText(kind, payload)
+      logAction('lrclib', 'importTrackDone', { trackId: track.id, kind })
       onOpenChange(false)
     } catch (err) {
+      logError('lrclib', 'importTrack', err, { trackId: track.id, kind })
       setError(`Import failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setImportingKey(null)
@@ -123,6 +139,20 @@ export function LrclibSearchDialog({ open, onOpenChange }: LrclibSearchDialogPro
             Find synced LRC or plain lyrics on LRCLIB.net and import them directly into your active project.
           </DialogDescription>
         </DialogHeader>
+
+        <div className="flex items-start gap-2 rounded-md border border-border bg-surface-recessed px-3 py-2 text-[11px] text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0 text-playhead" />
+          <span>
+            LRCLIB.net provides main synced or plain lyrics{' '}
+            <strong className="font-medium text-foreground">
+              without background/ad-lib (<code className="font-timecode">role: &apos;bg&apos;</code>) tracks
+            </strong>
+            . Pair an imported baseline with{' '}
+            <strong className="font-medium text-foreground">TuneText Custom Syncer</strong> in the
+            AI Sync panel for word-level timing while preserving{' '}
+            <code className="font-timecode">role: &apos;bg&apos;</code> lines.
+          </span>
+        </div>
 
         <form onSubmit={(e) => void handleSearch(e)} className="flex flex-col gap-3">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -248,10 +278,10 @@ export function LrclibSearchDialog({ open, onOpenChange }: LrclibSearchDialogPro
                           {hasSynced ? (
                             <Badge variant="success">
                               <Check />
-                              Synced
+                              Synced (No bg)
                             </Badge>
                           ) : hasPlain ? (
-                            <Badge variant="secondary">Plain</Badge>
+                            <Badge variant="secondary">Plain (No bg)</Badge>
                           ) : null}
                         </div>
                       </div>
@@ -303,7 +333,13 @@ export function LrclibSearchDialog({ open, onOpenChange }: LrclibSearchDialogPro
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              logAction('lrclib', 'closeDialog')
+              onOpenChange(false)
+            }}
+          >
             Close
           </Button>
         </DialogFooter>

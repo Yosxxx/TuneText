@@ -209,7 +209,15 @@ export function ExportVideoDialog() {
                   }}
                 >
                   <SelectTrigger size="sm">
-                    <SelectValue />
+                    <SelectValue>
+                      {resolution === 'sequence'
+                        ? `Sequence Size (${project.sequence.height ?? project.media?.height ?? 1080}p)`
+                        : resolution === '1080'
+                          ? '1080p Full HD'
+                          : resolution === '720'
+                            ? '720p HD (Fast)'
+                            : '480p Draft'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="sequence">

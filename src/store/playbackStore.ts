@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { soundEngine } from '@/engine/audio/soundEngine'
+import { logAction } from '@/lib/logger'
 
 export type StemMode = 'mix' | 'vocals' | 'blend'
 
@@ -22,6 +23,7 @@ export interface PlaybackStoreState {
   heardMs: () => number
   setStemMode: (mode: StemMode) => void
   setAudioDelayMs: (ms: number) => void
+  setPlaybackRate: (rate: number) => void
   setDurationMs: (ms: number) => void
   setLoopRange: (range: { startMs: number; endMs: number } | null) => void
 }
@@ -77,6 +79,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     _clockMs = clamped
     _playAnchorMediaMs = clamped
     notifyClockListeners(clamped)
+    logAction('playback', 'seekTo', { ms: clamped })
     set((s) => ({
       seekNonce: s.seekNonce + 1,
       seekTargetMs: clamped,
@@ -89,6 +92,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
       _playAnchorMediaMs = _clockMs
     }
     if (playing !== wasPlaying) {
+      logAction('playback', playing ? 'play' : 'pause', { ms: Math.round(_clockMs) })
       set({ isPlaying: playing })
     }
   },
@@ -108,12 +112,24 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
 
   setStemMode: (mode) => {
     soundEngine.setStemMode(mode)
+    if (get().stemMode !== mode) {
+      logAction('playback', 'setStemMode', { mode })
+    }
     set({ stemMode: mode })
   },
 
   setAudioDelayMs: (ms) => {
     const safe = Number.isFinite(ms) ? Math.max(0, Math.min(1000, Math.round(ms))) : 0
+    if (get().audioDelayMs !== safe) {
+      logAction('playback', 'setAudioDelayMs', { ms: safe })
+    }
     set({ audioDelayMs: safe })
+  },
+
+  setPlaybackRate: (rate) => {
+    const clamped = Number.isFinite(rate) ? Math.max(0.5, Math.min(2, rate)) : 1
+    logAction('playback', 'setPlaybackRate', { rate: clamped })
+    set({ playbackRate: clamped })
   },
 
   setDurationMs: (ms) => {
@@ -128,13 +144,18 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
 
   setLoopRange: (range) => {
     if (!range) {
+      if (get().loopRange !== null) {
+        logAction('playback', 'setLoopRange', { loopRange: null })
+      }
       set({ loopRange: null })
       return
     }
     const startMs = Math.max(0, Math.round(range.startMs))
     const endMs = Math.max(0, Math.round(range.endMs))
+    const next = endMs > startMs ? { startMs, endMs } : null
+    logAction('playback', 'setLoopRange', { loopRange: next })
     set({
-      loopRange: endMs > startMs ? { startMs, endMs } : null,
+      loopRange: next,
     })
   },
 }))

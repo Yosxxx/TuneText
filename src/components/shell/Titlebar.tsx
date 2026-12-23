@@ -9,7 +9,6 @@ import {
   Command,
   Cpu,
   Download,
-  FolderArchive,
   FolderPlus,
   History,
   Home,
@@ -28,12 +27,15 @@ import {
   Video,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -46,6 +48,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { PANEL_META, REQUIRED_PANELS } from '@/lib/workspaceLayout'
 import { useEditorStore } from '@/store/editorStore'
 import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
@@ -79,11 +82,11 @@ export function Titlebar() {
 
   const applyLayoutPreset = useUiStore((s) => s.applyLayoutPreset)
   const resetLayout = useUiStore((s) => s.resetLayout)
+  const focusPanel = useUiStore((s) => s.focusPanel)
   const toggleSnap = useUiStore((s) => s.toggleSnap)
   const toggleFollow = useUiStore((s) => s.toggleFollow)
   const toggleKaraokePreview = useUiStore((s) => s.toggleKaraokePreview)
   const setNewProjectOpen = useUiStore((s) => s.setNewProjectOpen)
-  const setLegacyImportOpen = useUiStore((s) => s.setLegacyImportOpen)
   const setAudioDelayOpen = useUiStore((s) => s.setAudioDelayOpen)
   const setSaveHistoryOpen = useUiStore((s) => s.setSaveHistoryOpen)
   const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen)
@@ -91,6 +94,9 @@ export function Titlebar() {
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen)
   const setExportVideoOpen = useUiStore((s) => s.setExportVideoOpen)
   const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
+  const pps = useUiStore((s) => s.pps)
+  const setPps = useUiStore((s) => s.setPps)
+  const requestFitTimeline = useUiStore((s) => s.requestFitTimeline)
 
   const activeBundle = useProjectStore((s) => s.activeBundle)
   const saveLabel = useProjectStore((s) => s.saveLabel)
@@ -211,10 +217,7 @@ export function Titlebar() {
     'inline-flex h-6 items-center rounded px-2 text-[11px] font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/70 hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground'
 
   return (
-    <header
-      data-tauri-drag-region
-      className="flex h-9 w-full shrink-0 items-center justify-between border-b border-border bg-background pr-0 pl-2.5 select-none"
-    >
+    <header className="flex h-9 w-full shrink-0 items-center justify-between border-b border-border bg-background pr-0 pl-2.5 select-none">
       {/* Left: Brand Mark + Compact Studio Menubar */}
       <div className="flex min-w-0 items-center gap-1">
         <button
@@ -245,7 +248,7 @@ export function Titlebar() {
           {/* File */}
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>File</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-60">
+            <DropdownMenuContent align="start" className="min-w-64 w-max">
               <DropdownMenuItem
                 onClick={() => {
                   void (async () => {
@@ -257,17 +260,6 @@ export function Titlebar() {
                 <FolderPlus />
                 New Project…
                 <DropdownMenuShortcut>Ctrl+N</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  void (async () => {
-                    if (view !== 'home') await handleCloseToHome()
-                    setLegacyImportOpen(true)
-                  })()
-                }}
-              >
-                <FolderArchive />
-                Import Legacy LyricSyncer…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -297,7 +289,7 @@ export function Titlebar() {
                   <Download />
                   Export Lyrics
                 </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-60">
+                <DropdownMenuSubContent className="min-w-64 w-max">
                   {EXPORT_ITEMS.map((item) => (
                     <DropdownMenuItem
                       key={item.format}
@@ -334,7 +326,7 @@ export function Titlebar() {
           {/* Edit */}
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>Edit</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuContent align="start" className="min-w-60 w-max">
               <DropdownMenuItem
                 disabled={!activeBundle || !canUndo}
                 onClick={() => undo()}
@@ -388,7 +380,7 @@ export function Titlebar() {
           {/* View */}
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>View</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-52">
+            <DropdownMenuContent align="start" className="min-w-56 w-max">
               <DropdownMenuItem
                 disabled={view !== 'workspace'}
                 onClick={() => setCommandPaletteOpen(true)}
@@ -406,17 +398,84 @@ export function Titlebar() {
                 <DropdownMenuShortcut>K</DropdownMenuShortcut>
               </DropdownMenuCheckboxItem>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>Workspace Presets</DropdownMenuLabel>
-              {LAYOUT_PRESETS.map((preset) => (
-                <DropdownMenuCheckboxItem
-                  key={preset.id}
-                  checked={layoutPreset === preset.id}
-                  disabled={view !== 'workspace'}
-                  onCheckedChange={() => applyLayoutPreset(preset.id)}
-                >
-                  {preset.label} Layout
-                </DropdownMenuCheckboxItem>
-              ))}
+              <DropdownMenuItem
+                disabled={view !== 'workspace'}
+                onClick={() => setPps(pps * 1.25)}
+              >
+                <ZoomIn />
+                Zoom In Timeline
+                <DropdownMenuShortcut>+</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={view !== 'workspace'}
+                onClick={() => setPps(pps * 0.8)}
+              >
+                <ZoomOut />
+                Zoom Out Timeline
+                <DropdownMenuShortcut>-</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={view !== 'workspace'}
+                onClick={() => requestFitTimeline()}
+              >
+                <Maximize2 />
+                Fit Timeline to Song
+                <DropdownMenuShortcut>\</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Sequence */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>Sequence</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-48 w-max">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Stage Aspect Preset</DropdownMenuLabel>
+                {(['match', '16:9', '9:16', '1:1', '4:5'] as SequencePreset[]).map((preset) => (
+                  <DropdownMenuCheckboxItem
+                    key={preset}
+                    disabled={!activeBundle}
+                    checked={activeBundle?.project.sequence.preset === preset}
+                    onCheckedChange={() => handleSequencePreset(preset)}
+                  >
+                    {preset === 'match' ? 'Match Source' : preset}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Window */}
+          <DropdownMenu>
+            <DropdownMenuTrigger className={menuTriggerClass}>Window</DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-56 w-max">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Panels</DropdownMenuLabel>
+                {REQUIRED_PANELS.map((panelId) => (
+                  <DropdownMenuItem
+                    key={panelId}
+                    disabled={view !== 'workspace'}
+                    onClick={() => focusPanel(panelId)}
+                  >
+                    <LayoutGrid />
+                    {PANEL_META[panelId].title}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Workspace Presets</DropdownMenuLabel>
+                {LAYOUT_PRESETS.map((preset) => (
+                  <DropdownMenuCheckboxItem
+                    key={preset.id}
+                    checked={layoutPreset === preset.id}
+                    disabled={view !== 'workspace'}
+                    onCheckedChange={() => applyLayoutPreset(preset.id)}
+                  >
+                    {preset.label} Layout
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem disabled={view !== 'workspace'} onClick={resetLayout}>
                 <RotateCcw />
@@ -425,69 +484,14 @@ export function Titlebar() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Sequence */}
-          <DropdownMenu>
-            <DropdownMenuTrigger className={menuTriggerClass}>Sequence</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
-              <DropdownMenuLabel>Stage Aspect Preset</DropdownMenuLabel>
-              {(['match', '16:9', '9:16', '1:1', '4:5'] as SequencePreset[]).map((preset) => (
-                <DropdownMenuCheckboxItem
-                  key={preset}
-                  disabled={!activeBundle}
-                  checked={activeBundle?.project.sequence.preset === preset}
-                  onCheckedChange={() => handleSequencePreset(preset)}
-                >
-                  {preset === 'match' ? 'Match Source' : preset}
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {/* Window */}
-          <DropdownMenu>
-            <DropdownMenuTrigger className={menuTriggerClass}>Window</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
-              <DropdownMenuItem
-                disabled={view !== 'workspace'}
-                onClick={() => applyLayoutPreset('sync')}
-              >
-                <LayoutGrid />
-                Sync Preset (Default)
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={view !== 'workspace'}
-                onClick={() => applyLayoutPreset('timeline')}
-              >
-                <LayoutGrid />
-                Timeline Focus Preset
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={view !== 'workspace'}
-                onClick={() => applyLayoutPreset('review')}
-              >
-                <LayoutGrid />
-                Review &amp; Stage Preset
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={view !== 'workspace'} onClick={resetLayout}>
-                <RotateCcw />
-                Restore Default Panels
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
           {/* Help */}
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>Help</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-52">
+            <DropdownMenuContent align="start" className="min-w-52 w-max">
               <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>
                 <Keyboard />
                 Keyboard Shortcuts
                 <DropdownMenuShortcut>?</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setAudioDelayOpen(true)}>
-                <Clock />
-                Audio Delay Wizard…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -502,13 +506,11 @@ export function Titlebar() {
         </nav>
       </div>
 
-      {/* Center: Active Project Pill + Save State (drag-region around it) */}
-      <div
-        data-tauri-drag-region
-        className="flex min-w-0 flex-1 items-center justify-center gap-2 px-3"
-      >
+      {/* Center: Active Project Pill + Save State (non-interactive drag spacers around it) */}
+      <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-3">
+        <div data-tauri-drag-region className="h-9 min-w-4 flex-1" />
         {view === 'workspace' && activeBundle ? (
-          <div className="flex max-w-full items-center gap-2 rounded-md border border-border bg-surface-recessed px-2.5 py-0.5">
+          <div className="flex max-w-full shrink-0 items-center gap-2 rounded-md border border-border bg-surface-recessed px-2.5 py-0.5">
             <span className="truncate text-[11px] font-medium text-foreground">
               {activeBundle.project.meta.title || activeBundle.project.name}
             </span>
@@ -554,11 +556,12 @@ export function Titlebar() {
         ) : (
           <span
             data-tauri-drag-region
-            className="text-[11px] font-medium tracking-wide text-muted-foreground/70"
+            className="shrink-0 text-[11px] font-medium tracking-wide text-muted-foreground/70"
           >
             Lyric Synchronization &amp; Karaoke Studio
           </span>
         )}
+        <div data-tauri-drag-region className="h-9 min-w-4 flex-1" />
       </div>
 
       {/* Right: Command Palette Trigger + Layout Preset Switcher + Engine VRAM/NVENC Pill + Native Window Controls */}

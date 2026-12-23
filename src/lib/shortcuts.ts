@@ -33,7 +33,6 @@ function isModalDialogOpen(): boolean {
   const ui = useUiStore.getState()
   if (
     ui.newProjectOpen ||
-    ui.legacyImportOpen ||
     ui.audioDelayOpen ||
     ui.saveHistoryOpen ||
     ui.commandPaletteOpen ||
@@ -91,7 +90,6 @@ export function installStudioShortcuts(): () => void {
     if (mod && !e.altKey && !e.shiftKey && keyLower === 'k') {
       const otherModalOpen =
         ui.newProjectOpen ||
-        ui.legacyImportOpen ||
         ui.audioDelayOpen ||
         ui.saveHistoryOpen ||
         ui.shortcutsOpen ||
@@ -192,6 +190,40 @@ export function installStudioShortcuts(): () => void {
       if (keyLower === 'k') {
         e.preventDefault()
         ui.toggleKaraokePreview()
+        return
+      }
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault()
+        ui.setPps(ui.pps * 1.25)
+        return
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault()
+        ui.setPps(ui.pps * 0.8)
+        return
+      }
+      if (e.key === '\\') {
+        e.preventDefault()
+        ui.requestFitTimeline()
+        return
+      }
+    }
+
+    // Ctrl/Cmd + / - / 0 horizontal timeline zoom shortcuts
+    if (mod && !e.altKey) {
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault()
+        ui.setPps(ui.pps * 1.25)
+        return
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault()
+        ui.setPps(ui.pps * 0.8)
+        return
+      }
+      if (e.key === '0') {
+        e.preventDefault()
+        ui.requestFitTimeline()
         return
       }
     }

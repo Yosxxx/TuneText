@@ -9,6 +9,14 @@ import {
 } from '@/engine/timeline/renderer'
 import { getWordEffectiveEnd, moveWord, unparkWordAt } from '@/lib/editOps'
 import { isTauriRuntime, peaksUrl } from '@/lib/tauri'
+import {
+  clampTimelinePps,
+  computeAnchoredScrollMs,
+  computeZoomBarGeometry,
+  computeZoomFromEdgeDrag,
+  maxTimelineScrollMs,
+  MIN_TIMELINE_PPS,
+} from '@/lib/timelineZoom'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import { useProjectStore } from '@/store/projectStore'
@@ -57,11 +65,23 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const zoomBarTrackRef = useRef<HTMLDivElement | null>(null)
+  const zoomBarThumbRef = useRef<HTMLDivElement | null>(null)
+  const zoomBarPlayheadRef = useRef<HTMLDivElement | null>(null)
+  const zoomBarDragRef = useRef<{
+    mode: 'pan' | 'left' | 'right'
+    startClientX: number
+    startScrollMs: number
+    startVisibleMs: number
+    durationMs: number
+    trackWidth: number
+  } | null>(null)
   const heightsRef = useRef<TrackHeights>(heights)
   heightsRef.current = heights
 
   const sizeRef = useRef({ width: 800, height: 240 })
   const scrollMsRef = useRef(0)
+  const lastPpsRef = useRef(useUiStore.getState().pps)
   const audioPeaksRef = useRef<Float32Array | null>(null)
   const vocalsPeaksRef = useRef<Float32Array | null>(null)
   const dragRef = useRef<TimelineDragController>(new TimelineDragController())
@@ -98,13 +118,36 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     const durationMs = resolveDurationMs()
 
     // Keep playhead in view when Follow is enabled (mutating scrollMsRef directly: 0 React re-renders)
-    if (ui.follow && !dragRef.current.isDragging() && dragRef.current.getActiveKind() !== 'pan') {
-      const visibleMs = (w / Math.max(15, ui.pps)) * 1000
+    if (
+      ui.follow &&
+      !dragRef.current.isDragging() &&
+      dragRef.current.getActiveKind() !== 'pan' &&
+      !zoomBarDragRef.current
+    ) {
+      const visibleMs = (w / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
       if (playback.isPlaying) {
         if (currentMs < scrollMsRef.current || currentMs > scrollMsRef.current + visibleMs * 0.92) {
           scrollMsRef.current = Math.max(0, currentMs - visibleMs * 0.2)
         }
       }
+    }
+
+    // Clamp scroll within song bounds so zooming out doesn't strand the viewport in empty space
+    const maxScroll = maxTimelineScrollMs(durationMs, w, ui.pps)
+    if (scrollMsRef.current > maxScroll) {
+      scrollMsRef.current = maxScroll
+    }
+
+    // Update bottom horizontal scroll/zoom bar directly via DOM refs (0 React re-renders at 120fps)
+    const barGeo = computeZoomBarGeometry(scrollMsRef.current, w, ui.pps, durationMs, currentMs)
+    const thumbEl = zoomBarThumbRef.current
+    if (thumbEl) {
+      thumbEl.style.left = `${barGeo.leftPct}%`
+      thumbEl.style.width = `${barGeo.widthPct}%`
+    }
+    const phEl = zoomBarPlayheadRef.current
+    if (phEl) {
+      phEl.style.left = `${barGeo.playheadPct}%`
     }
 
     renderTimeline(ctx, {
@@ -159,19 +202,34 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     scheduleDraw()
   }, [heights, scheduleDraw])
 
-  // Fit song duration to timeline viewport width when Fit button is clicked
+  const fitTimelineToWidth = useCallback(() => {
+    const w = sizeRef.current.width
+    const durationMs = resolveDurationMs()
+    if (w <= 0 || durationMs <= 0) return
+    const targetPps = clampTimelinePps(((w - 32) / durationMs) * 1000)
+    lastPpsRef.current = targetPps
+    scrollMsRef.current = 0
+    useUiStore.getState().setPps(targetPps)
+    scheduleDraw()
+  }, [scheduleDraw])
+
+  // Fit song duration to timeline viewport width when Fit button or shortcut is triggered
   const lastFitNonceRef = useRef(fitNonce)
   useEffect(() => {
     if (fitNonce === lastFitNonceRef.current) return
     lastFitNonceRef.current = fitNonce
-    const w = sizeRef.current.width
-    const durationMs = resolveDurationMs()
-    if (w <= 0 || durationMs <= 0) return
-    const targetPps = Math.max(15, Math.min(400, Math.round(((w - 32) / durationMs) * 1000)))
-    useUiStore.getState().setPps(targetPps)
-    scrollMsRef.current = 0
-    scheduleDraw()
-  }, [fitNonce, scheduleDraw])
+    fitTimelineToWidth()
+  }, [fitNonce, fitTimelineToWidth])
+
+  const lastStoreFitNonceRef = useRef(useUiStore.getState().fitTimelineNonce)
+  useEffect(() => {
+    return useUiStore.subscribe((state) => {
+      if (state.fitTimelineNonce !== lastStoreFitNonceRef.current) {
+        lastStoreFitNonceRef.current = state.fitTimelineNonce
+        fitTimelineToWidth()
+      }
+    })
+  }, [fitTimelineToWidth])
 
   // Fetch binary .peaks.bin for audio & vocals stems
   useEffect(() => {
@@ -235,9 +293,9 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   useEffect(() => {
     const unsubClock = usePlaybackStore.getState().subscribeClock((ms) => {
       const ui = useUiStore.getState()
-      if (ui.follow && !dragRef.current.isDragging()) {
+      if (ui.follow && !dragRef.current.isDragging() && !zoomBarDragRef.current) {
         const w = sizeRef.current.width
-        const visibleMs = (w / Math.max(15, ui.pps)) * 1000
+        const visibleMs = (w / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
         if (ms < scrollMsRef.current || ms > scrollMsRef.current + visibleMs * 0.92) {
           scrollMsRef.current = Math.max(0, ms - visibleMs * 0.2)
         }
@@ -246,7 +304,22 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     })
 
     const unsubEditor = useEditorStore.subscribe(() => scheduleDraw())
-    const unsubUi = useUiStore.subscribe(() => scheduleDraw())
+    const unsubUi = useUiStore.subscribe((state) => {
+      if (state.pps !== lastPpsRef.current) {
+        const playback = usePlaybackStore.getState()
+        scrollMsRef.current = computeAnchoredScrollMs({
+          oldPps: lastPpsRef.current,
+          newPps: state.pps,
+          scrollMs: scrollMsRef.current,
+          viewportWidth: sizeRef.current.width,
+          durationMs: resolveDurationMs(),
+          playheadMs: playback.getClockMs(),
+          isPlaying: playback.isPlaying,
+        })
+        lastPpsRef.current = state.pps
+      }
+      scheduleDraw()
+    })
     const unsubPlayback = usePlaybackStore.subscribe((state, prev) => {
       if (state.loopRange !== prev.loopRange || state.durationMs !== prev.durationMs) {
         scheduleDraw()
@@ -305,15 +378,25 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       const durationMs = resolveDurationMs()
       const oldPps = ui.pps
 
-      if (e.ctrlKey || e.metaKey) {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
         const rect = canvas.getBoundingClientRect()
         const anchorX = e.clientX - rect.left
-        const anchorMs = scrollMsRef.current + (anchorX / oldPps) * 1000
-        const factor = e.deltaY < 0 ? 1.15 : 0.87
-        const nextPps = Math.max(15, Math.min(600, Math.round(oldPps * factor)))
+        const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18
+        const nextPps = clampTimelinePps(oldPps * factor)
         if (nextPps !== oldPps) {
+          const playback = usePlaybackStore.getState()
+          scrollMsRef.current = computeAnchoredScrollMs({
+            oldPps,
+            newPps: nextPps,
+            scrollMs: scrollMsRef.current,
+            viewportWidth: sizeRef.current.width,
+            durationMs,
+            playheadMs: playback.getClockMs(),
+            isPlaying: playback.isPlaying,
+            cursorX: anchorX,
+          })
+          lastPpsRef.current = nextPps
           ui.setPps(nextPps)
-          scrollMsRef.current = Math.max(0, anchorMs - (anchorX / nextPps) * 1000)
           scheduleDraw()
         }
         return
@@ -327,7 +410,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
           ? e.deltaX
           : e.deltaY
       const shiftMs = (delta / oldPps) * 1000 * 0.9
-      scrollMsRef.current = Math.max(0, Math.min(durationMs, scrollMsRef.current + shiftMs))
+      const maxScroll = maxTimelineScrollMs(durationMs, sizeRef.current.width, oldPps)
+      scrollMsRef.current = Math.max(0, Math.min(maxScroll, scrollMsRef.current + shiftMs))
       scheduleDraw()
     }
 
@@ -632,21 +716,148 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     scheduleDraw()
   }
 
+  const startZoomBarDrag = (
+    mode: 'pan' | 'left' | 'right',
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    e.stopPropagation()
+    e.preventDefault()
+    const track = zoomBarTrackRef.current
+    if (!track) return
+    const rect = track.getBoundingClientRect()
+    const ui = useUiStore.getState()
+    const durationMs = resolveDurationMs()
+    const visibleMs = (sizeRef.current.width / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
+
+    zoomBarDragRef.current = {
+      mode,
+      startClientX: e.clientX,
+      startScrollMs: scrollMsRef.current,
+      startVisibleMs: visibleMs,
+      durationMs,
+      trackWidth: Math.max(40, rect.width),
+    }
+
+    const onMove = (ev: PointerEvent) => {
+      const drag = zoomBarDragRef.current
+      if (!drag) return
+      const deltaPx = ev.clientX - drag.startClientX
+      const deltaMs = (deltaPx / drag.trackWidth) * drag.durationMs
+
+      if (drag.mode === 'pan') {
+        const maxScroll = maxTimelineScrollMs(
+          drag.durationMs,
+          sizeRef.current.width,
+          useUiStore.getState().pps,
+        )
+        scrollMsRef.current = Math.max(0, Math.min(maxScroll, drag.startScrollMs + deltaMs))
+        scheduleDraw()
+        return
+      }
+
+      const next = computeZoomFromEdgeDrag({
+        edge: drag.mode,
+        startScrollMs: drag.startScrollMs,
+        startVisibleMs: drag.startVisibleMs,
+        deltaMs,
+        viewportWidth: sizeRef.current.width,
+        durationMs: drag.durationMs,
+      })
+      scrollMsRef.current = next.scrollMs
+      if (next.pps !== lastPpsRef.current) {
+        lastPpsRef.current = next.pps
+        useUiStore.getState().setPps(next.pps)
+      }
+      scheduleDraw()
+    }
+
+    const onUp = () => {
+      zoomBarDragRef.current = null
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const handleZoomBarTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const track = zoomBarTrackRef.current
+    if (!track) return
+    const rect = track.getBoundingClientRect()
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)))
+    const durationMs = resolveDurationMs()
+    const ui = useUiStore.getState()
+    const visibleMs = (sizeRef.current.width / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
+    const maxScroll = maxTimelineScrollMs(durationMs, sizeRef.current.width, ui.pps)
+    scrollMsRef.current = Math.max(0, Math.min(maxScroll, pct * durationMs - visibleMs * 0.5))
+    scheduleDraw()
+    startZoomBarDrag('pan', e)
+  }
+
   return (
-    <div ref={containerRef} className="relative min-w-0 flex-1 overflow-hidden bg-[#161616]">
-      <canvas
-        ref={canvasRef}
-        style={{ cursor: cursorStyle }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
-        onDoubleClick={handleDoubleClick}
-        onContextMenu={handleContextMenu}
-        onDragOver={handleDragOver}
-        onDrop={handleDrop}
-        className="block size-full"
-      />
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#161616]">
+      <div ref={containerRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#161616]">
+        <canvas
+          ref={canvasRef}
+          style={{ cursor: cursorStyle }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onDoubleClick={handleDoubleClick}
+          onContextMenu={handleContextMenu}
+          onDragOver={handleDragOver}
+          onDrop={handleDrop}
+          className="block size-full"
+        />
+      </div>
+
+      {/* Premiere-style Horizontal Scroll & Zoom Bar (drag middle to pan, drag ends to zoom) */}
+      <div
+        ref={zoomBarTrackRef}
+        role="group"
+        aria-label="Timeline horizontal zoom and scroll bar"
+        onPointerDown={handleZoomBarTrackPointerDown}
+        onDoubleClick={fitTimelineToWidth}
+        title="Drag bar to pan · Drag left/right handles to zoom horizontally · Double-click to Fit"
+        className="relative h-4 w-full shrink-0 cursor-pointer border-t border-[#303030] bg-[#141414] select-none"
+      >
+        {/* Playhead position indicator across full song */}
+        <div
+          ref={zoomBarPlayheadRef}
+          className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] bg-playhead/80"
+          style={{ left: '0%' }}
+        />
+
+        {/* Draggable viewport thumb with left/right horizontal zoom handles */}
+        <div
+          ref={zoomBarThumbRef}
+          onPointerDown={(e) => startZoomBarDrag('pan', e)}
+          className="group/thumb absolute top-[2px] bottom-[2px] flex cursor-grab items-center justify-between rounded-full border border-[#444444] bg-[#2B2B2B]/90 transition-colors hover:border-[#5C5C5C] hover:bg-[#353535] active:cursor-grabbing"
+          style={{ left: '0%', width: '100%' }}
+        >
+          <div
+            role="slider"
+            aria-label="Zoom timeline from left edge"
+            onPointerDown={(e) => startZoomBarDrag('left', e)}
+            className="flex h-full w-3 shrink-0 cursor-ew-resize items-center justify-center rounded-l-full"
+          >
+            <span className="size-1.5 rounded-full bg-muted-foreground/80 group-hover/thumb:bg-foreground" />
+          </div>
+          <div className="h-[2px] flex-1 rounded-full bg-muted-foreground/20" />
+          <div
+            role="slider"
+            aria-label="Zoom timeline from right edge"
+            onPointerDown={(e) => startZoomBarDrag('right', e)}
+            className="flex h-full w-3 shrink-0 cursor-ew-resize items-center justify-center rounded-r-full"
+          >
+            <span className="size-1.5 rounded-full bg-muted-foreground/80 group-hover/thumb:bg-foreground" />
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

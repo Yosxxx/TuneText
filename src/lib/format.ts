@@ -98,6 +98,11 @@ export const AI_MODELS = [
     vramHint: '~1.8 GB VRAM',
   },
   {
+    value: 'large-v3',
+    label: 'large-v3 (Best accuracy · High VRAM)',
+    vramHint: '~3.2 GB VRAM',
+  },
+  {
     value: 'medium',
     label: 'medium (Balanced)',
     vramHint: '~1.3 GB VRAM',
@@ -109,12 +114,24 @@ export const AI_MODELS = [
   },
 ] as const
 
+/** Curated studio-grade lyric typography fonts (readable, clean, video-safe). */
 export const KARAOKE_FONTS = [
   'Inter',
-  'Segoe UI',
+  'Plus Jakarta Sans',
+  'DM Sans',
   'Montserrat',
   'Poppins',
   'Noto Sans',
-  'Arial',
-  'JetBrains Mono',
+  'Playfair Display',
 ] as const
+
+const SERIF_LYRIC_FONTS = new Set<string>(['Playfair Display'])
+
+/** Build a clean CSS font-family stack for live lyric preview. */
+export function lyricFontCss(fontFamily?: string | null): string {
+  const clean = (fontFamily ?? '').trim() || 'Inter'
+  if (SERIF_LYRIC_FONTS.has(clean)) {
+    return `"${clean}", Georgia, "Times New Roman", serif`
+  }
+  return `"${clean}", "Inter", "Segoe UI", system-ui, sans-serif`
+}

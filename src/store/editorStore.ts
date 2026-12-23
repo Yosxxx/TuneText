@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { LyricsDoc } from '@/types/lyrics'
 import { computeSubLanes } from '@/lib/editOps'
 import { scanIssues, type TimingIssue } from '@/lib/issues'
+import { logAction } from '@/lib/logger'
 import { usePlaybackStore } from '@/store/playbackStore'
 
 export const MAX_UNDO = 300
@@ -169,6 +170,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   loadDoc: (doc, resetHistory = false) => {
     const meta = deriveDocMeta(doc)
     const sel = initialSelectionForDoc(doc)
+    logAction('editor', 'loadDoc', { lines: doc?.lines.length ?? 0, resetHistory })
     set((s) => ({
       doc,
       ...meta,
@@ -244,6 +246,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       nextRedoStack = []
     }
 
+    logAction('editor', 'mutateDoc', {
+      label: opts?.label ?? 'Edit',
+      ...(opts?.coalesceKey ? { coalesceKey: opts.coalesceKey } : {}),
+      ...(opts?.skipHistory ? { skipHistory: true } : {}),
+      lines: nextDoc.lines.length,
+    })
+
     set({
       doc: nextDoc,
       ...meta,
@@ -257,6 +266,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   beginTransaction: (label) => {
     const state = get()
     if (!state.doc) return
+    logAction('editor', 'beginTransaction', { label })
     set({
       activeTransaction: {
         label,
@@ -297,6 +307,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       timestamp: Date.now(),
     })
 
+    logAction('editor', 'commitTransaction', {
+      label: tx.label,
+      lines: state.doc.lines.length,
+    })
+
     set({
       activeTransaction: null,
       undoStack: nextUndoStack,
@@ -309,6 +324,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const state = get()
     const tx = state.activeTransaction
     if (!tx) return
+
+    logAction('editor', 'cancelTransaction', { label: tx.label })
 
     const meta = deriveDocMeta(tx.baselineDoc)
     const clampedSel = clampSelection(tx.baselineDoc, tx.baselineSel)
@@ -339,6 +356,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     const meta = deriveDocMeta(entry.doc)
     const clampedSel = clampSelection(entry.doc, entry.selection)
+    logAction('editor', 'undo', {
+      label: entry.label,
+      remaining: nextUndoStack.length,
+    })
     set({
       doc: entry.doc,
       ...meta,
@@ -369,6 +390,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     const meta = deriveDocMeta(entry.doc)
     const clampedSel = clampSelection(entry.doc, entry.selection)
+    logAction('editor', 'redo', {
+      label: entry.label,
+      remaining: nextRedoStack.length,
+    })
     set({
       doc: entry.doc,
       ...meta,
@@ -383,25 +408,30 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   canUndo: () => get().undoStack.length > 0,
   canRedo: () => get().redoStack.length > 0,
 
-  selectLine: (lineIdx, wordIdx = null) =>
+  selectLine: (lineIdx, wordIdx = null) => {
+    logAction('editor', 'selectLine', { lineIdx, wordIdx })
     set({
       selectedLineIdx: lineIdx,
       selectedWordIdx: wordIdx,
       rangeAnchorIdx: lineIdx,
       rangeEndIdx: null,
       lastJumpedIssueId: null,
-    }),
+    })
+  },
 
-  selectWord: (lineIdx, wordIdx) =>
+  selectWord: (lineIdx, wordIdx) => {
+    logAction('editor', 'selectWord', { lineIdx, wordIdx })
     set({
       selectedLineIdx: lineIdx,
       selectedWordIdx: wordIdx,
       rangeAnchorIdx: lineIdx,
       rangeEndIdx: null,
       lastJumpedIssueId: null,
-    }),
+    })
+  },
 
-  selectLineRange: (targetIdx) =>
+  selectLineRange: (targetIdx) => {
+    logAction('editor', 'selectLineRange', { targetIdx })
     set((s) => {
       const anchor = s.rangeAnchorIdx ?? s.selectedLineIdx ?? targetIdx
       return {
@@ -411,9 +441,16 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         rangeEndIdx: targetIdx,
         lastJumpedIssueId: null,
       }
-    }),
+    })
+  },
 
-  clearLineRange: () => set({ rangeAnchorIdx: null, rangeEndIdx: null }),
+  clearLineRange: () => {
+    const { rangeAnchorIdx, rangeEndIdx } = get()
+    if (rangeAnchorIdx != null || rangeEndIdx != null) {
+      logAction('editor', 'clearLineRange')
+    }
+    set({ rangeAnchorIdx: null, rangeEndIdx: null })
+  },
 
   jumpToIssue: (dir) => {
     const { issues, selectedLineIdx, selectedWordIdx, lastJumpedIssueId } = get()
@@ -459,6 +496,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     }
 
     const issue = issues[targetIdx]
+    logAction('editor', 'jumpToIssue', {
+      dir,
+      id: issue.id,
+      lineIdx: issue.lineIdx,
+      wordIdx: issue.wordIdx ?? null,
+      severity: issue.severity,
+    })
     set({
       selectedLineIdx: issue.lineIdx,
       selectedWordIdx: issue.wordIdx ?? null,

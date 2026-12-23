@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, FileText, FileUp, Loader2, Upload } from 'lucide-react'
+import { AlertCircle, BookOpen, FileText, FileUp, Loader2, Upload } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { logAction, logError } from '@/lib/logger'
 import { cn } from '@/lib/utils'
 import { useProjectStore } from '@/store/projectStore'
 import type { ImportLyricsKind } from '@/types/lyrics'
@@ -85,7 +86,13 @@ export function LyricsImportDialog({ open, onOpenChange }: LyricsImportDialogPro
       setText(content)
       setFileName(file.name)
       setError(null)
+      logAction('lyricsImport', 'loadFile', {
+        fileName: file.name,
+        kind: detected ?? kind,
+        bytes: content.length,
+      })
     } catch (err) {
+      logError('lyricsImport', 'readFileFailed', err, { fileName: file.name })
       setError(`Could not read file: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
@@ -103,12 +110,15 @@ export function LyricsImportDialog({ open, onOpenChange }: LyricsImportDialogPro
 
     setError(null)
     setSubmitting(true)
+    logAction('lyricsImport', 'submit', { kind, lineCount })
     try {
       await useProjectStore.getState().importLyricsText(kind, text)
+      logAction('lyricsImport', 'importSuccess', { kind, lineCount })
       setText('')
       setFileName(null)
       onOpenChange(false)
     } catch (err) {
+      logError('lyricsImport', 'importFailed', err, { kind })
       setError(`Import failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setSubmitting(false)
@@ -142,6 +152,7 @@ export function LyricsImportDialog({ open, onOpenChange }: LyricsImportDialogPro
                     key={opt.kind}
                     type="button"
                     onClick={() => {
+                      logAction('lyricsImport', 'selectFormat', { kind: opt.kind })
                       setKind(opt.kind)
                       setError(null)
                     }}
@@ -189,6 +200,25 @@ export function LyricsImportDialog({ open, onOpenChange }: LyricsImportDialogPro
               <Upload />
               Choose File…
             </Button>
+          </div>
+
+          {/* Format Quick Tips & Specification Reference */}
+          <div className="flex items-start gap-2 rounded-md border border-border-subtle bg-surface-recessed/70 px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+            <BookOpen className="mt-0.5 size-3.5 shrink-0 text-playhead" />
+            <div className="space-y-0.5">
+              <div>
+                <strong className="text-foreground/90">LRC / eLRC:</strong> Start lines with{' '}
+                <code className="text-foreground">[mm:ss.xx]</code>, tag words with{' '}
+                <code className="text-foreground">&lt;mm:ss.xx&gt;Word </code> (keep trailing space), and use an empty{' '}
+                <code className="text-foreground">[mm:ss.xx]</code> line to mark silence.
+              </div>
+              <div>
+                <strong className="text-foreground/90">YAML:</strong> Integer ms timestamps,{' '}
+                <code className="text-foreground">role: &quot;bg&quot;</code> for background vocals, and{' '}
+                <code className="text-foreground">_parked: true</code> for unstamped words. Spec:{' '}
+                <code className="text-foreground">docs/LYRIC_IMPORT_FORMAT.md</code>
+              </div>
+            </div>
           </div>
 
           {/* Lyrics Textarea */}

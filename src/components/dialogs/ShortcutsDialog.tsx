@@ -44,6 +44,8 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: 'J / L / ← / →', description: 'Nudge selected word or line by ±10 ms' },
       { keys: 'Shift + J/L/←/→', description: 'Nudge selected word or line by ±50 ms' },
       { keys: 'Alt + J/L/←/→', description: 'Seek playhead ±2 s (Shift for ±5 s)' },
+      { keys: '+ / - / \\', description: 'Zoom timeline in / out / fit song' },
+      { keys: 'Ctrl or Alt + Scroll', description: 'Cursor-centered horizontal timeline zoom' },
     ],
   },
   {

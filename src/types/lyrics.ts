@@ -30,14 +30,22 @@ export interface LyricsDoc {
   lines: Line[]
 }
 
+/**
+ * ASS sweep mode stored in `project.json`:
+ * - `'k'`  -> Highlight by Word (entire active word highlighted for `[start_ms, end_ms)`)
+ * - `'kf'` -> Karaoke Mode (progressive sweep fill across `[start_ms, end_ms]`)
+ */
 export type KaraokeSweep = 'k' | 'kf'
 export type KaraokePosition = 'bottom' | 'center' | 'top'
 
+/** Wire-compatible karaoke & lyric preview configuration stored in `project.json`. */
 export interface KaraokeStyle {
+  /** `'k'` (Highlight by Word) or `'kf'` (Karaoke Mode). */
   sweep: KaraokeSweep
   font_family: string
   font_scale: number
   active_color: string
+  /** Base/unhighlighted lyric text color (defaults to white `#FFFFFF`). */
   base_color: string
   outline_color: string
   outline_px: number
@@ -54,8 +62,8 @@ export const DEFAULT_KARAOKE_STYLE: KaraokeStyle = {
   active_color: '#FACC15',
   base_color: '#FFFFFF',
   outline_color: '#000000',
-  outline_px: 3,
-  shadow_px: 1,
+  outline_px: 0,
+  shadow_px: 2,
   position: 'bottom',
   margin_v_pct: 7,
   show_next_line: false,
