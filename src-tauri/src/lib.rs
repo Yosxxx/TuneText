@@ -4,7 +4,7 @@ pub mod state;
 pub mod worker;
 
 use crate::commands::{exports, lrclib, media, projects, setup, sync};
-use crate::core::{ffmpeg, media_server, projects as core_projects};
+use crate::core::{ffmpeg, logger, media_server, projects as core_projects};
 use crate::state::AppState;
 use std::sync::{Arc, RwLock};
 use tauri::Manager;
@@ -26,6 +26,14 @@ pub fn run() {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
 
             let app_state = AppState::new(settings.clone(), media_server_port, nvenc_available);
+            logger::log_event(
+                "INFO",
+                "app",
+                &format!(
+                    "TuneText started (nvenc_available={}, media_server_port={})",
+                    nvenc_available, media_server_port
+                ),
+            );
             app_state
                 .supervisor
                 .spawn_idle_watchdog(settings, app.handle().clone());
@@ -72,6 +80,7 @@ pub fn run() {
             sync::run_auto_sync,
             sync::run_resync_range,
             sync::download_media_url,
+            logger::log_frontend_event,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TuneText");
