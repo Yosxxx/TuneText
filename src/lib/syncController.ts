@@ -95,6 +95,7 @@ export async function downloadSong(
     toast.info('Downloading works in the TuneText desktop app.')
     return false
   }
+  usePendingLinks.getState().setLastTried(projectId, url)
   const { engineStatus, jobs } = useJobsStore.getState()
   if (getAiStatus(engineStatus, jobs) === 'setup' || findRunningSetup(jobs)) {
     waitForSetup(projectId, url, offerSetup)

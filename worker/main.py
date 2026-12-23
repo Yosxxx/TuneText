@@ -11,8 +11,10 @@ import glob
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
+import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -88,6 +90,58 @@ def picture_options(max_height: int | None) -> dict[str, Any]:
     return options
 
 
+# (seconds to wait first, YouTube client). A refusal (403) usually passes within seconds, so the
+# normal way is tried again before the others, which offer fewer or smaller formats.
+DOWNLOAD_ATTEMPTS: tuple[tuple[int, str | None], ...] = (
+    (0, None),
+    (2, None),
+    (5, None),
+    (0, "web_safari"),
+    (0, "mweb"),
+    (0, "tv"),
+    (0, "android_vr"),
+)
+
+
+def plain_download_error(message: str) -> str:
+    """Say what went wrong in words for the user."""
+    text = message.lower()
+    if "drm" in text:
+        return "This video is copy-protected, so it can't be downloaded. Use a song file instead."
+    if "private video" in text:
+        return "This video is private."
+    if "sign in to confirm" in text or "age" in text and "restricted" in text:
+        return "YouTube wants a sign-in for this video. Use another link or a song file."
+    if "video unavailable" in text or "not available" in text or "removed" in text:
+        return "This video isn't available. Check the link."
+    if "getaddrinfo" in text or "timed out" in text or "unable to connect" in text:
+        return "Could not reach the website. Check your internet connection."
+    return re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?([\w-]{11}:\s*)?", "", message).strip()
+
+
+def download_with_retries(attempt: Any, on_retry: Any, error_type: Any, sleep: Any = time.sleep) -> Any:
+    """Run `attempt(client)` until one works.
+
+    Only the normal way decides that a video can't be downloaded. The other clients can report
+    a normal video as protected or missing, so their errors just mean "try the next one".
+    """
+    reason = ""
+    for index, (wait, client) in enumerate(DOWNLOAD_ATTEMPTS):
+        if index:
+            on_retry(client, reason)
+            sleep(wait)
+        try:
+            return attempt(client)
+        except error_type as exc:
+            reason = str(exc)
+            refused = "403" in reason or "Forbidden" in reason
+            if client is None and not refused:
+                raise RuntimeError(plain_download_error(reason)) from exc
+    raise RuntimeError(
+        "YouTube refused the download for now. Try again in a few minutes, or use a song file."
+    )
+
+
 def download_url(
     url: str,
     out_dir: Path,
@@ -143,36 +197,29 @@ def download_url(
     if ffmpeg_dir:
         base_opts["ffmpeg_location"] = ffmpeg_dir
 
-    last_err: Exception | None = None
-    info: dict[str, Any] | None = None
-    for client in (None, "tv", "web_safari", "mweb", "android_vr"):
-        attempt = dict(base_opts)
+    def attempt(client: str | None) -> dict[str, Any]:
+        # Leftovers of a refused attempt must not be continued or picked up as the result.
+        for leftover in out_dir.glob("source_download*"):
+            leftover.unlink(missing_ok=True)
+        options = dict(base_opts)
         if client:
-            attempt["extractor_args"] = {"youtube": {"player_client": [client]}}
-            emit(
-                {
-                    "id": req_id,
-                    "type": "progress",
-                    "step": "Trying another way to download…",
-                    "progress": 0.1,
-                    "log": f"403 Forbidden — retrying with player_client={client}",
-                }
-            )
-        try:
-            with contextlib.redirect_stdout(sys.stderr):
-                with yt_dlp.YoutubeDL(attempt) as ydl:
-                    info = ydl.extract_info(url, download=True)
-            break
-        except yt_dlp.utils.DownloadError as exc:
-            msg = str(exc)
-            if "403" not in msg and "Forbidden" not in msg:
-                raise
-            last_err = exc
+            options["extractor_args"] = {"youtube": {"player_client": [client]}}
+        with contextlib.redirect_stdout(sys.stderr):
+            with yt_dlp.YoutubeDL(options) as ydl:
+                return ydl.extract_info(url, download=True)
 
-    if info is None:
-        raise RuntimeError(
-            "YouTube blocked this download. Use a song file from your computer instead."
-        ) from last_err
+    def on_retry(client: str | None, reason: str) -> None:
+        emit(
+            {
+                "id": req_id,
+                "type": "progress",
+                "step": "YouTube said no for now. Trying again…",
+                "progress": 0.05,
+                "log": f"{reason} (next: {client or 'default'})",
+            }
+        )
+
+    info = download_with_retries(attempt, on_retry, yt_dlp.utils.DownloadError)
 
     # Locate the resulting downloaded file
     candidates = sorted(

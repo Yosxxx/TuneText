@@ -18,10 +18,16 @@ interface PendingLinksState {
   /** Song links waiting for the AI setup, by project id. Kept when the app restarts. */
   links: Record<string, string>
   setLink: (projectId: string, url: string | null) => void
+  /** The last link each project tried, so a failed download can be tried again. */
+  lastTried: Record<string, string>
+  setLastTried: (projectId: string, url: string) => void
 }
 
 export const usePendingLinks = create<PendingLinksState>((set, get) => ({
   links: readLinks(),
+  lastTried: {},
+  setLastTried: (projectId, url) =>
+    set((s) => ({ lastTried: { ...s.lastTried, [projectId]: url } })),
   setLink: (projectId, url) => {
     const { [projectId]: _old, ...links } = get().links
     if (url) links[projectId] = url

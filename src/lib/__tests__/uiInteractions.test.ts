@@ -579,6 +579,13 @@ describe('UI component interaction and regression checks (real React SSR via esb
       jobs: { ai: { ...runningJob, id: 'ai', kind: 'setup', project_id: 'engine', progress: 0.6 } },
     })
     const setupHtml = renderToStaticMarkup(React.createElement(DownloadProgressWidget))
+    ui.useJobsStore.setState({
+      jobs: { f: { ...runningJob, id: 'f', status: 'error', error: 'YouTube refused the download for now.' } },
+    })
+    const failedHtml = renderToStaticMarkup(React.createElement(DownloadProgressWidget))
+    assert.match(failedHtml, /Download failed/)
+    assert.match(failedHtml, /refused the download for now/)
+    assert.doesNotMatch(failedHtml, /role="progressbar"|Downloading 1080p/)
     assert.match(setupHtml, /Setting up AI/)
     assert.match(setupHtml, /60%/)
   })

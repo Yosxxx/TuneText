@@ -71,6 +71,7 @@ interface StoreBundleHarness {
   usePendingLinks: {
     getState: () => {
       links: Record<string, string>
+      lastTried: Record<string, string>
       setLink: (projectId: string, url: string | null) => void
     }
   }
@@ -505,6 +506,7 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(ran('download_media_url')[0].args.url, link)
       assert.equal(ran('download_media_url')[0].args.maxHeight, 144)
       assert.deepEqual(waiting(), {})
+      assert.equal(stores.usePendingLinks.getState().lastTried[project.id], link, 'kept for Try again')
       stores.useJobsStore.setState({ jobs: {} })
     })
 

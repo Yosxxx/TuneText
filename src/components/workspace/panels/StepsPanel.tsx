@@ -88,7 +88,8 @@ function SongSource({ projectId }: { projectId: string }) {
   const waiting = usePendingLinks((s) => Boolean(s.links[projectId]))
   const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
   const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
-  const [link, setLink] = useState('')
+  // After a failed download the link is still here, ready to try again.
+  const [link, setLink] = useState(() => usePendingLinks.getState().lastTried[projectId] ?? '')
   const [starting, setStarting] = useState(false)
 
   const download = findRunningDownload(jobs, projectId)

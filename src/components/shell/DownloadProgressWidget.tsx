@@ -3,6 +3,8 @@ import { CheckCircle2, ChevronDown, Download, X, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { findRunningSetup } from '@/lib/aiStatus'
 import { logAction } from '@/lib/logger'
+import { usePendingLinks } from '@/lib/pendingLinks'
+import { downloadSong } from '@/lib/syncController'
 import { cn } from '@/lib/utils'
 import { useJobsStore } from '@/store/jobsStore'
 import type { JobInfo } from '@/types/jobs'
@@ -57,6 +59,7 @@ export function DownloadProgressWidget() {
     [jobs, dismissedIds],
   )
 
+  const lastLink = usePendingLinks((s) => (job ? s.lastTried[job.project_id] : undefined))
   const doneId = job?.status === 'done' ? job.id : null
   useEffect(() => {
     if (!doneId) return
@@ -179,8 +182,10 @@ export function DownloadProgressWidget() {
                     ? 'Setting up AI'
                     : 'Downloading song'}
             </div>
-            <div className="truncate text-[10px] text-muted-foreground" title={job.step}>
-              {job.step || (isDone ? 'Added to your project' : 'Preparing download…')}
+            <div className="truncate text-[10px] text-muted-foreground" title={isError ? undefined : job.step}>
+              {isError
+                ? 'Your project is unchanged'
+                : job.step || (isDone ? 'Added to your project' : 'Preparing download…')}
             </div>
           </div>
         </div>
@@ -211,40 +216,54 @@ export function DownloadProgressWidget() {
         </div>
       </div>
 
-      {/* Linear Percentage Progress Bar */}
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between text-[10px]">
-          <span className="text-muted-foreground">
-            {isRunning ? 'Progress' : isDone ? 'Completed' : 'Error'}
-          </span>
-          <span className="font-timecode font-semibold text-foreground">{pct}%</span>
-        </div>
-        <div
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          className="h-1.5 w-full overflow-hidden rounded-full bg-surface-recessed"
-        >
+      {/* A bar stuck at some percent says nothing once the download has failed. */}
+      {!isError && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="text-muted-foreground">
+              {isRunning ? 'Progress' : isDone ? 'Completed' : 'Error'}
+            </span>
+            <span className="font-timecode font-semibold text-foreground">{pct}%</span>
+          </div>
           <div
-            className={cn(
-              'h-full rounded-full transition-[width] duration-200',
-              isError
-                ? 'bg-status-err'
-                : isDone
-                  ? 'bg-track-word'
-                  : 'bg-playhead',
-            )}
-            style={{ width: `${pct}%` }}
-          />
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            className="h-1.5 w-full overflow-hidden rounded-full bg-surface-recessed"
+          >
+            <div
+              className={cn(
+                'h-full rounded-full transition-[width] duration-200',
+                isError
+                  ? 'bg-status-err'
+                  : isDone
+                    ? 'bg-track-word'
+                    : 'bg-playhead',
+              )}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
         </div>
-      </div>
-
-      {isError && job.error && (
-        <p className="line-clamp-2 text-[10px] leading-snug text-status-err">{job.error}</p>
       )}
 
-      <div className="flex items-center justify-end">
+      {isError && job.error && (
+        <p className="text-[11px] leading-snug text-status-err">{job.error}</p>
+      )}
+
+      <div className="flex items-center justify-end gap-1.5">
+        {isError && lastLink && (
+          <Button
+            type="button"
+            size="xs"
+            onClick={() => {
+              handleDismiss()
+              void downloadSong(job.project_id, lastLink)
+            }}
+          >
+            Try again
+          </Button>
+        )}
         {isRunning ? (
           <Button type="button" size="xs" variant="outline" onClick={handleCancel}>
             Cancel
