@@ -6,9 +6,11 @@ import {
   computeZoomBarGeometry,
   computeZoomFromEdgeDrag,
   MAX_TIMELINE_PPS,
-  MIN_TIMELINE_PPS,
+  lowestZoom,
   ppsToZoomSlider,
+  USUAL_MIN_PPS,
   zoomSliderToPps,
+  zoomToFit,
 } from '../timelineZoom.ts'
 import {
   computeTrackLayout,
@@ -17,18 +19,30 @@ import {
 } from '../../engine/timeline/renderer.ts'
 
 describe('timelineZoom', () => {
-  it('maps pps logarithmically to/from 0..100 slider across full 5..800 range', () => {
-    assert.equal(clampTimelinePps(1), MIN_TIMELINE_PPS)
+  it('maps the zoom to the slider and back, also for songs that zoom out further', () => {
     assert.equal(clampTimelinePps(9999), MAX_TIMELINE_PPS)
-    assert.equal(ppsToZoomSlider(MIN_TIMELINE_PPS), 0)
-    assert.equal(ppsToZoomSlider(MAX_TIMELINE_PPS), 100)
-    assert.equal(zoomSliderToPps(0), MIN_TIMELINE_PPS)
-    assert.equal(zoomSliderToPps(100), MAX_TIMELINE_PPS)
-
-    for (const pps of [10, 40, 80, 160, 400]) {
-      const roundTripped = zoomSliderToPps(ppsToZoomSlider(pps))
-      assert.ok(Math.abs(roundTripped - pps) <= 2, `expected ~${pps}, got ${roundTripped}`)
+    assert.equal(clampTimelinePps(1, USUAL_MIN_PPS), USUAL_MIN_PPS)
+    for (const minPps of [USUAL_MIN_PPS, 0.4]) {
+      assert.equal(ppsToZoomSlider(minPps, minPps), 0)
+      assert.equal(ppsToZoomSlider(MAX_TIMELINE_PPS, minPps), 100)
+      assert.ok(Math.abs(zoomSliderToPps(0, minPps) - minPps) < 1e-9)
+      for (const pps of [10, 40, 80, 160, 400]) {
+        const back = zoomSliderToPps(ppsToZoomSlider(pps, minPps), minPps)
+        assert.ok(Math.abs(back - pps) <= pps * 0.02, `expected ~${pps}, got ${back}`)
+      }
     }
+  })
+
+  it('shows the whole song, however long it is and however small the window', () => {
+    for (const minutes of [0.5, 3, 4.3, 15, 60, 180]) {
+      for (const width of [600, 1024, 1310, 2500]) {
+        const ms = minutes * 60_000
+        const pps = clampTimelinePps(zoomToFit(ms, width), lowestZoom(ms, width))
+        assert.ok((ms / 1000) * pps <= width, `${minutes} min in ${width} px`)
+        assert.ok(minutes < 1 || (ms / 1000) * pps > width * 0.9)
+      }
+    }
+    assert.equal(lowestZoom(60_000, 1300), USUAL_MIN_PPS, 'short songs keep the usual limit')
   })
 
   it('keeps playhead pinned at its screen pixel when zooming during playback', () => {

@@ -17,7 +17,9 @@ import {
   computeZoomBarGeometry,
   computeZoomFromEdgeDrag,
   maxTimelineScrollMs,
+  lowestZoom,
   MIN_TIMELINE_PPS,
+  zoomToFit,
 } from '@/lib/timelineZoom'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
@@ -91,6 +93,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   const vocalsNoteRef = useRef<string | null>(null)
   const dragRef = useRef<TimelineDragController>(new TimelineDragController())
   const pendingRafRef = useRef<number | null>(null)
+  const paintingRef = useRef(false)
 
   const projectId = activeProject?.id ?? null
   const mediaMissing = activeProject?.media?.missing ?? false
@@ -188,7 +191,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   }, [])
 
   const scheduleDraw = useCallback(() => {
-    if (pendingRafRef.current !== null) return
+    // While the song plays, every picture is painted anyway.
+    if (pendingRafRef.current !== null || paintingRef.current) return
     pendingRafRef.current = requestAnimationFrame(() => {
       pendingRafRef.current = null
       drawFrame()
@@ -210,16 +214,22 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     scheduleDraw()
   }, [heights, scheduleDraw])
 
+  /** A long song may zoom out further, until all of it is visible. */
+  const updateLowestZoom = useCallback(() => {
+    useUiStore.getState().setMinPps(lowestZoom(resolveDurationMs(), sizeRef.current.width))
+  }, [])
+
   const fitTimelineToWidth = useCallback(() => {
     const w = sizeRef.current.width
     const durationMs = resolveDurationMs()
     if (w <= 0 || durationMs <= 0) return
-    const targetPps = clampTimelinePps(((w - 32) / durationMs) * 1000)
+    updateLowestZoom()
+    const targetPps = zoomToFit(durationMs, w)
     lastPpsRef.current = targetPps
     scrollMsRef.current = 0
     useUiStore.getState().setPps(targetPps)
     scheduleDraw()
-  }, [scheduleDraw])
+  }, [scheduleDraw, updateLowestZoom])
 
   // Fit song duration to timeline viewport width when Fit button or shortcut is triggered
   const lastFitNonceRef = useRef(fitNonce)
@@ -286,11 +296,12 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
         width: Math.max(100, Math.floor(rect.width)),
         height: Math.max(120, Math.floor(rect.height)),
       }
+      updateLowestZoom()
       scheduleDraw()
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [scheduleDraw])
+  }, [scheduleDraw, updateLowestZoom])
 
   // Subscribe to imperative clock + store changes
   useEffect(() => {
@@ -324,6 +335,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       scheduleDraw()
     })
     const unsubPlayback = usePlaybackStore.subscribe((state, prev) => {
+      if (state.durationMs !== prev.durationMs) updateLowestZoom()
       if (state.loopRange !== prev.loopRange || state.durationMs !== prev.durationMs) {
         scheduleDraw()
       }
@@ -342,19 +354,24 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       unsubPlayback()
       unsubProject()
     }
-  }, [scheduleDraw])
+  }, [scheduleDraw, updateLowestZoom])
 
   // Continuous 120fps rAF draw loop while playing
   useEffect(() => {
     if (!isPlaying) return
     let rafId = 0
+    paintingRef.current = true
     const tick = () => {
       drawFrame()
       rafId = requestAnimationFrame(tick)
     }
     rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
-  }, [isPlaying, drawFrame])
+    return () => {
+      cancelAnimationFrame(rafId)
+      paintingRef.current = false
+      scheduleDraw()
+    }
+  }, [isPlaying, drawFrame, scheduleDraw])
 
   // Escape cancels any active drag transaction and restores baselineDoc
   useEffect(() => {
@@ -385,7 +402,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
         const rect = canvas.getBoundingClientRect()
         const anchorX = e.clientX - rect.left
         const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18
-        const nextPps = clampTimelinePps(oldPps * factor)
+        const nextPps = clampTimelinePps(oldPps * factor, ui.minPps)
         if (nextPps !== oldPps) {
           const playback = usePlaybackStore.getState()
           scrollMsRef.current = computeAnchoredScrollMs({

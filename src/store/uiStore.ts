@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { toast } from 'sonner'
 import { logAction } from '@/lib/logger'
 import { parseVideoQuality, type SyncQuality, type VideoQuality } from '@/lib/format'
-import { clampTimelinePps } from '@/lib/timelineZoom'
+import { clampTimelinePps, USUAL_MIN_PPS } from '@/lib/timelineZoom'
 import {
   DOCK_STORAGE_KEY,
   LEGACY_DOCK_STORAGE_KEYS,
@@ -83,6 +83,8 @@ export interface UiStoreState {
   snap: boolean
   follow: boolean
   pps: number
+  /** Lowest zoom for this song in this window. */
+  minPps: number
   fitTimelineNonce: number
   layoutApplyNonce: number
   panelFocusRequest: PanelFocusRequest | null
@@ -118,6 +120,7 @@ export interface UiStoreState {
   toggleSnap: () => void
   toggleFollow: () => void
   setPps: (pps: number) => void
+  setMinPps: (minPps: number) => void
   requestFitTimeline: () => void
   resetLayout: () => void
   focusPanel: (id: StudioPanelId) => void
@@ -157,12 +160,13 @@ function readVideoQuality(): VideoQuality {
   }
 }
 
-export const useUiStore = create<UiStoreState>((set) => ({
+export const useUiStore = create<UiStoreState>((set, get) => ({
   view: 'home',
   activeTool: 'select',
   snap: true,
   follow: true,
   pps: 80,
+  minPps: USUAL_MIN_PPS,
   fitTimelineNonce: 0,
   layoutApplyNonce: 0,
   panelFocusRequest: null,
@@ -214,9 +218,14 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
 
   setPps: (pps) => {
-    const clamped = clampTimelinePps(pps)
+    const clamped = clampTimelinePps(pps, get().minPps)
     logAction('ui.action', 'setPps', { pps: clamped })
     set({ pps: clamped })
+  },
+
+  setMinPps: (minPps) => {
+    if (get().minPps === minPps) return
+    set((s) => ({ minPps, pps: Math.max(minPps, s.pps) }))
   },
 
   requestFitTimeline: () => {

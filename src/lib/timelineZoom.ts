@@ -1,27 +1,41 @@
-export const MIN_TIMELINE_PPS = 5
+/** Lowest zoom for songs that fit at it. Longer songs may go lower, see `lowestZoom`. */
+export const USUAL_MIN_PPS = 5
+/** Far enough out for many hours. */
+export const MIN_TIMELINE_PPS = 0.02
 export const MAX_TIMELINE_PPS = 800
 
-const LOG_MIN_PPS = Math.log(MIN_TIMELINE_PPS)
-const LOG_MAX_PPS = Math.log(MAX_TIMELINE_PPS)
+/** Empty room at the end when the whole song is shown. */
+const FIT_MARGIN_PX = 32
 
 /** Clamp timeline horizontal zoom in pixels per second. */
-export function clampTimelinePps(pps: number): number {
+export function clampTimelinePps(pps: number, minPps = MIN_TIMELINE_PPS): number {
   if (!Number.isFinite(pps)) return 80
-  return Math.max(MIN_TIMELINE_PPS, Math.min(MAX_TIMELINE_PPS, Math.round(pps)))
+  return Math.max(minPps, Math.min(MAX_TIMELINE_PPS, pps))
+}
+
+/** The zoom at which the whole song is visible. */
+export function zoomToFit(durationMs: number, viewportWidth: number): number {
+  const width = Math.max(100, viewportWidth) - FIT_MARGIN_PX
+  return clampTimelinePps((width / Math.max(1000, durationMs)) * 1000)
+}
+
+/** How far out the timeline may zoom: always far enough to see the whole song. */
+export function lowestZoom(durationMs: number, viewportWidth: number): number {
+  return Math.min(USUAL_MIN_PPS, zoomToFit(durationMs, viewportWidth))
 }
 
 /** Convert pixels-per-second to a 0..100 logarithmic slider position. */
-export function ppsToZoomSlider(pps: number): number {
-  const clamped = clampTimelinePps(pps)
-  const t = (Math.log(clamped) - LOG_MIN_PPS) / (LOG_MAX_PPS - LOG_MIN_PPS)
+export function ppsToZoomSlider(pps: number, minPps = USUAL_MIN_PPS): number {
+  const low = Math.log(minPps)
+  const t = (Math.log(clampTimelinePps(pps, minPps)) - low) / (Math.log(MAX_TIMELINE_PPS) - low)
   return Math.max(0, Math.min(100, Math.round(t * 1000) / 10))
 }
 
 /** Convert a 0..100 logarithmic slider position back to pixels-per-second. */
-export function zoomSliderToPps(sliderVal: number): number {
+export function zoomSliderToPps(sliderVal: number, minPps = USUAL_MIN_PPS): number {
   const t = Math.max(0, Math.min(100, Number.isFinite(sliderVal) ? sliderVal : 0)) / 100
-  const raw = Math.exp(LOG_MIN_PPS + t * (LOG_MAX_PPS - LOG_MIN_PPS))
-  return clampTimelinePps(raw)
+  const low = Math.log(minPps)
+  return clampTimelinePps(Math.exp(low + t * (Math.log(MAX_TIMELINE_PPS) - low)), minPps)
 }
 
 /** Compute the maximum valid horizontal scroll offset in ms for a viewport. */
@@ -129,7 +143,7 @@ export function computeZoomFromEdgeDrag(params: {
   const w = Math.max(100, params.viewportWidth)
   const safeDur = Math.max(1000, Number.isFinite(params.durationMs) ? params.durationMs : 30_000)
   const minVisibleMs = (w / MAX_TIMELINE_PPS) * 1000
-  const maxVisibleMs = Math.max(safeDur, (w / MIN_TIMELINE_PPS) * 1000)
+  const maxVisibleMs = (w / lowestZoom(safeDur, w)) * 1000
 
   const startEndMs = params.startScrollMs + params.startVisibleMs
 

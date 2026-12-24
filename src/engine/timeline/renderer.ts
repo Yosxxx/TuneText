@@ -87,6 +87,12 @@ export function getWordLane(
   return { y: layout.wordsY + pad + subLane * (height + pad), height }
 }
 
+/** Zoomed out this far, the words of a line are drawn as one block and cannot be grabbed. */
+export function wordsAreOneBlock(line: Line, pps: number): boolean {
+  const count = line.words?.length ?? 0
+  return count > 1 && (((line.end_ms - line.start_ms) / 1000) * pps) / count < MIN_WORD_PX
+}
+
 export interface TimelineRenderState {
   width: number
   height: number
@@ -154,6 +160,12 @@ const LINE_COLORS = {
   },
 }
 
+const MAX_PEAKS_PER_BAR = 128
+/** Narrower than this on average, single words are only noise: the line gets one block instead. */
+const MIN_WORD_PX = 4
+/** Narrower lines are drawn as a plain mark. */
+const MIN_LINE_PX = 5
+
 function chooseTickStepMs(pps: number): { major: number; minor: number } {
   const candidates = [
     { major: 50, minor: 10 },
@@ -166,6 +178,11 @@ function chooseTickStepMs(pps: number): { major: number; minor: number } {
     { major: 10000, minor: 2000 },
     { major: 30000, minor: 5000 },
     { major: 60000, minor: 10000 },
+    { major: 120000, minor: 30000 },
+    { major: 300000, minor: 60000 },
+    { major: 600000, minor: 120000 },
+    { major: 1800000, minor: 300000 },
+    { major: 3600000, minor: 600000 },
   ]
   for (const c of candidates) {
     if ((c.major / 1000) * pps >= 72) return c
@@ -334,9 +351,11 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
         const idx = Math.min(peaks.length - 1, Math.max(0, Math.floor(tMs)))
         const nextTMs = visibleStartMs + ((px + stepPx) / pps) * 1000
         const idxEnd = Math.min(peaks.length - 1, Math.max(idx, Math.floor(nextTMs)))
-        if (idxEnd > idx && idxEnd - idx <= 256) {
+        if (idxEnd > idx) {
           let peakMax = 0
-          for (let k = idx; k <= idxEnd; k++) {
+          // Far zoomed out, a look at some of the values shows the same wave.
+          const step = Math.max(1, Math.floor((idxEnd - idx) / MAX_PEAKS_PER_BAR))
+          for (let k = idx; k <= idxEnd; k += step) {
             if (peaks[k] > peakMax) peakMax = peaks[k]
           }
           amp = Math.max(0, Math.min(1, peakMax))
@@ -418,6 +437,13 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     ctx.save()
     const isGuess = line._untimed === true
     const colors = LINE_COLORS[isGuess ? 'guess' : isBg ? 'bg' : 'main']
+    // Zoomed out far, borders would run together into one bright bar.
+    if (x2 - x1 < MIN_LINE_PX) {
+      ctx.fillStyle = isSelected ? colors.strokeSelected : colors.stroke
+      ctx.fillRect(x1, clipY, isSelected ? 2 : Math.max(0.5, (x2 - x1) * 0.6), laneSlotH)
+      ctx.restore()
+      continue
+    }
     ctx.fillStyle = isSelected ? colors.fillSelected : colors.fill
     ctx.strokeStyle = isSelected ? colors.strokeSelected : colors.stroke
     ctx.lineWidth = isSelected ? 1.5 : 1
@@ -465,6 +491,16 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     if (line.end_ms < visibleStartMs - 2000 || line.start_ms > visibleEndMs + 2000) continue
     const words = line.words ?? []
     const { y: wy, height: wordH } = getWordLane(heights, layout, hasAnySubLane, subLanes[li] ?? 0)
+
+    const lineX = msToX(line.start_ms)
+    const lineW = msToX(line.end_ms) - lineX
+    if (wordsAreOneBlock(line, pps)) {
+      if (words.some((w) => !w._parked)) {
+        ctx.fillStyle = selectedLineIdx === li ? 'rgba(16, 185, 129, 0.7)' : 'rgba(16, 185, 129, 0.4)'
+        ctx.fillRect(lineX, wy, Math.max(1, lineW - 1), wordH)
+      }
+      continue
+    }
 
     for (let wi = 0; wi < words.length; wi++) {
       const word = words[wi]

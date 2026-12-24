@@ -70,6 +70,7 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
   const snap = useUiStore((s) => s.snap)
   const follow = useUiStore((s) => s.follow)
   const pps = useUiStore((s) => s.pps)
+  const minPps = useUiStore((s) => s.minPps)
 
   const stemMode = usePlaybackStore((s) => s.stemMode)
   const setStemMode = usePlaybackStore((s) => s.setStemMode)
@@ -80,7 +81,7 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
   const toggleFollow = useUiStore((s) => s.toggleFollow)
   const setPps = useUiStore((s) => s.setPps)
   const requestFitTimeline = useUiStore((s) => s.requestFitTimeline)
-  const zoomSliderVal = ppsToZoomSlider(pps)
+  const zoomSliderVal = ppsToZoomSlider(pps, minPps)
 
   return (
     <div className="@container flex h-8 w-full shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border bg-surface-recessed px-2 select-none">
@@ -188,7 +189,7 @@ export function ToolStrip({ onFit }: { onFit?: () => void }) {
             max={100}
             step={0.5}
             value={zoomSliderVal}
-            onChange={(e) => setPps(zoomSliderToPps(Number(e.target.value)))}
+            onChange={(e) => setPps(zoomSliderToPps(Number(e.target.value), minPps))}
             aria-label="Timeline zoom"
             title="Zoom (Ctrl + scroll)"
             className="h-6 w-24 cursor-pointer accent-playhead"

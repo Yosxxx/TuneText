@@ -1,4 +1,4 @@
-import { getParkedChipWidth, getWordLane, type TrackHeights, type TrackLayout } from '@/engine/timeline/renderer'
+import { getParkedChipWidth, getWordLane, wordsAreOneBlock, type TrackHeights, type TrackLayout } from '@/engine/timeline/renderer'
 import type { Line } from '@/types/lyrics'
 
 export type TimelineHitType =
@@ -101,7 +101,7 @@ export function hitTestTimeline(
       const line = lines[li]
       const words = line.words ?? []
       const lane = getWordLane(heights, layout, hasAnySubLane, subLanes[li] ?? 0)
-      if (y < lane.y || y > lane.y + lane.height) continue
+      if (y < lane.y || y > lane.y + lane.height || wordsAreOneBlock(line, pps)) continue
 
       for (let wi = words.length - 1; wi >= 0; wi--) {
         const w = words[wi]
