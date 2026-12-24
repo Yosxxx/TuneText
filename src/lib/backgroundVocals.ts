@@ -118,9 +118,13 @@ function withBrackets(line: Line): Line {
   return { ...plain, text: `(${line.text.trim()})`, ...(words ? { words } : {}) }
 }
 
-/** Put two parts back on one line, or return null when their times would run backwards. */
+/**
+ * Put two parts back on one line. Returns null when their times would run backwards, or when only
+ * one of them has word times, because joining would throw those away.
+ */
 function joinLines(first: Line, second: Line): Line | null {
   if (second.start_ms < first.start_ms) return null
+  if (Boolean(first.words?.length) !== Boolean(second.words?.length)) return null
   const joined: Line = {
     text: `${first.text.trim()} ${second.text.trim()}`,
     start_ms: first.start_ms,

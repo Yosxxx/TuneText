@@ -1,13 +1,15 @@
 import { save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { toast } from 'sonner'
 import { toBracketedLyrics } from '@/lib/backgroundVocals'
-import { findUnplacedWords, interpolateRemainingParkedWords } from '@/lib/editOps'
+import { interpolateRemainingParkedWords } from '@/lib/editOps'
+import { findMissingTimes } from '@/lib/exportCheck'
 import { logAction, logError } from '@/lib/logger'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { ExportFormat, LyricsDoc } from '@/types/lyrics'
+import type { Project } from '@/types/project'
 
 export const EXPORT_ITEMS: ReadonlyArray<{ format: ExportFormat; label: string; hint: string }> = [
   { format: 'yaml', label: 'TuneText (.yaml)', hint: 'All times, background vocals marked' },
@@ -16,7 +18,7 @@ export const EXPORT_ITEMS: ReadonlyArray<{ format: ExportFormat; label: string; 
   { format: 'txt', label: 'Words only (.txt)', hint: 'No times' },
 ]
 
-/** Export the lyrics on screen. Asks first when some words have no time yet. */
+/** Export the lyrics on screen. Asks first when some times would be missing or made up. */
 export async function requestExport(format: ExportFormat): Promise<void> {
   const { doc, locked } = useEditorStore.getState()
   if (!useProjectStore.getState().activeProject || !doc || doc.lines.length === 0) {
@@ -27,8 +29,7 @@ export async function requestExport(format: ExportFormat): Promise<void> {
     toast.info('Wait until AI is done before you export.')
     return
   }
-  // Plain text has no times, so missing ones do not matter.
-  if (format !== 'txt' && findUnplacedWords(doc).length > 0) {
+  if (findMissingTimes(doc, format)) {
     useUiStore.getState().setPendingExport(format)
     return
   }
@@ -39,6 +40,23 @@ export async function requestExport(format: ExportFormat): Promise<void> {
 function docForFormat(doc: LyricsDoc, format: ExportFormat): LyricsDoc {
   const timed = interpolateRemainingParkedWords(doc)
   return format === 'lrclib' || format === 'txt' ? toBracketedLyrics(timed) : timed
+}
+
+/** The song details in the file are the ones the user sees, also when they changed later. */
+function withSongDetails(doc: LyricsDoc, project: Project): LyricsDoc {
+  const { title, artist, album, language } = project.meta
+  const old = doc.metadata
+  return {
+    ...doc,
+    metadata: {
+      ...old,
+      title: title.trim() || old.title,
+      artist: artist.trim() || old.artist,
+      album: album.trim() || old.album,
+      language: language || old.language,
+      duration_ms: project.media?.duration_ms || old.duration_ms,
+    },
+  }
 }
 
 /** Write the file. Words without a time get an estimate in the file only, not in the project. */
@@ -64,7 +82,7 @@ export async function writeExport(format: ExportFormat): Promise<void> {
     await tauriApi.exportLyricsText(
       project.id,
       fileType,
-      docForFormat(doc, format),
+      docForFormat(withSongDetails(doc, project), format),
       savePath,
     )
     logAction('export', 'done', { projectId: project.id, format })
