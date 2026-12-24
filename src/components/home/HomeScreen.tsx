@@ -491,10 +491,10 @@ export function NewProjectModal({
       })
       if (!selected || Array.isArray(selected)) return
 
-      setMediaPath(selected)
       setExtracting(true)
       try {
         const extracted = await tauriApi.extractMediaTags(selected)
+        setMediaPath(selected)
         setTags(extracted)
         const base = basenameNoExt(selected)
         const nextTitle = extracted.title?.trim() || base
@@ -504,10 +504,8 @@ export function NewProjectModal({
         setAlbum(extracted.album?.trim() || '')
         setName(nextArtist ? `${nextArtist} - ${nextTitle}` : nextTitle)
       } catch (err) {
-        const base = basenameNoExt(selected)
-        setTitle(base)
-        setName(base)
-        toast.warning(`Could not read the song details: ${String(err)}`)
+        // The file that was chosen before stays.
+        toast.error(String(err))
       } finally {
         setExtracting(false)
       }

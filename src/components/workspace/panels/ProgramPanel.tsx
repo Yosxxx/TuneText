@@ -17,6 +17,7 @@ import {
   SkipForward,
   Subtitles,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -442,11 +443,35 @@ export function ProgramPanel() {
     return soundEngine.subscribeReady(syncAudioHandoff)
   }, [stemMode, playbackRate, hasRealMediaStream, mediaSrc])
 
+  /** The song file could not be opened. The clock must not run on in silence. */
+  const unplayableRef = useRef(false)
+  const stopUnplayable = useCallback(() => {
+    // The separate sound may still work.
+    if (!unplayableRef.current || soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) {
+      return
+    }
+    setIsPlaying(false)
+    toast.error(
+      "TuneText can't play this song file. Choose another one with File > Choose song file.",
+      { id: 'song-not-playable', duration: 15_000 },
+    )
+  }, [setIsPlaying])
+
+  useEffect(() => {
+    if (isPlaying) stopUnplayable()
+  }, [isPlaying, stopUnplayable])
+
+  const mediaPath = project?.media?.path
+  useEffect(() => {
+    unplayableRef.current = false
+  }, [project?.id, mediaPath])
+
   /** A newly opened file starts at 0: go to where the song is, and play if it is playing. */
   const handleMediaLoaded = () => {
     const el = mediaRef.current
     const pb = usePlaybackStore.getState()
     if (!el) return
+    unplayableRef.current = false
     if (Math.abs(el.currentTime * 1000 - pb.getClockMs()) > 60) {
       el.currentTime = pb.getClockMs() / 1000
     }
@@ -459,8 +484,9 @@ export function ProgramPanel() {
     const now = performance.now()
     logError('program', 'media:error', mediaRef.current?.error?.message ?? 'Unknown media error')
     if (now - lastReloadRef.current < 5000) {
-      // Opening it again did not help. Without separate sound there is nothing left to play.
-      if (!soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) setIsPlaying(false)
+      // Opening it again did not help.
+      unplayableRef.current = true
+      stopUnplayable()
       return
     }
     lastReloadRef.current = now

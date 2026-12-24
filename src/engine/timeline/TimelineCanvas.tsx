@@ -62,6 +62,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   const activeProject = useProjectStore((s) => s.activeProject)
   const hasVocals = useProjectStore((s) => s.hasVocals)
   const mediaServerPort = useProjectStore((s) => s.mediaServerPort)
+  const mediaVersion = useProjectStore((s) => s.mediaVersion)
   const isPlaying = usePlaybackStore((s) => s.isPlaying)
 
   const [cursorStyle, setCursorStyle] = useState<string>('default')
@@ -87,6 +88,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   const lastPpsRef = useRef(useUiStore.getState().pps)
   const audioPeaksRef = useRef<Float32Array | null>(null)
   const vocalsPeaksRef = useRef<Float32Array | null>(null)
+  const audioNoteRef = useRef<string | null>(null)
+  const vocalsNoteRef = useRef<string | null>(null)
   const dragRef = useRef<TimelineDragController>(new TimelineDragController())
   const pendingRafRef = useRef<number | null>(null)
 
@@ -174,6 +177,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       rangeEndIdx: editor.rangeEndIdx,
       audioPeaks: audioPeaksRef.current,
       vocalsPeaks: vocalsPeaksRef.current,
+      audioNote: audioNoteRef.current,
+      vocalsNote: vocalsNoteRef.current,
       hasMedia: Boolean(project.activeProject?.media && !project.activeProject.media.missing),
       hasVocals: project.hasVocals,
       holdTPreview: ui.holdTPreview,
@@ -245,36 +250,31 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     }
 
     const controller = new AbortController()
-
-    fetch(peaksUrl(mediaServerPort, projectId, 'audio'), { signal: controller.signal })
-      .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .then((buf) => {
-        audioPeaksRef.current = buf ? decodePeaksBuffer(buf) : null
-        scheduleDraw()
-      })
-      .catch(() => {
-        audioPeaksRef.current = null
-        scheduleDraw()
-      })
-
-    if (hasVocals) {
-      fetch(peaksUrl(mediaServerPort, projectId, 'vocals'), { signal: controller.signal })
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .then((buf) => {
-          vocalsPeaksRef.current = buf ? decodePeaksBuffer(buf) : null
-          scheduleDraw()
-        })
-        .catch(() => {
-          vocalsPeaksRef.current = null
-          scheduleDraw()
-        })
-    } else {
-      vocalsPeaksRef.current = null
+    const load = (
+      src: 'audio' | 'vocals',
+      peaks: { current: Float32Array | null },
+      note: { current: string | null },
+    ) => {
+      peaks.current = null
+      note.current = 'Reading the sound…'
       scheduleDraw()
+      fetch(peaksUrl(mediaServerPort, projectId, src), { signal: controller.signal })
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .catch(() => null)
+        .then((buf) => {
+          if (controller.signal.aborted) return
+          peaks.current = buf && buf.byteLength > 0 ? decodePeaksBuffer(buf) : null
+          note.current = "The sound of this file can't be shown"
+          scheduleDraw()
+        })
     }
+    load('audio', audioPeaksRef, audioNoteRef)
+    if (hasVocals) load('vocals', vocalsPeaksRef, vocalsNoteRef)
+    else vocalsPeaksRef.current = null
 
     return () => controller.abort()
-  }, [projectId, mediaServerPort, hasMedia, hasVocals, scheduleDraw])
+    // A new song file has another wave.
+  }, [projectId, mediaServerPort, hasMedia, hasVocals, mediaVersion, scheduleDraw])
 
   // Observe container dimensions without triggering per-frame React re-renders
   useEffect(() => {

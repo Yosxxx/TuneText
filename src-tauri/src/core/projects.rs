@@ -842,7 +842,11 @@ impl WorkspaceStore {
             .filter(|s| !s.is_empty())
         {
             let mode = params.media_mode.unwrap_or(MediaMode::Linked);
-            let _ = self.attach_media(&pid, Path::new(&media_path), mode)?;
+            if let Err(e) = self.attach_media(&pid, Path::new(&media_path), mode) {
+                // The user is told that nothing was created, so nothing may stay behind.
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(e);
+            }
         }
 
         self.get_project(&pid, media_server_port)
@@ -952,7 +956,7 @@ impl WorkspaceStore {
 
     pub fn attach_media(&self, pid: &str, source_path: &Path, mode: MediaMode) -> Result<Project, String> {
         if !source_path.is_file() {
-            return Err(format!("Media file not found: {}", source_path.display()));
+            return Err(format!("There is no file at {}", source_path.display()));
         }
 
         let dir = self.project_dir(pid)?;
@@ -1057,18 +1061,19 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::core::lyricsfile::{Line, LyricsMetadata, Word};
+    use crate::core::tags::write_test_wav;
     use tempfile::tempdir;
 
     #[test]
     fn workspace_create_link_missing_and_deduplicated_snapshot_restore() {
         let ws_dir = tempdir().unwrap();
         let media_dir = tempdir().unwrap();
-        let fake_mp3 = media_dir.path().join("track.mp3");
-        std::fs::write(&fake_mp3, b"fake mp3 bytes").unwrap();
+        let song_file = media_dir.path().join("track.wav");
+        write_test_wav(&song_file, 1);
 
         let store = WorkspaceStore::new(ws_dir.path()).unwrap();
 
-        // Create project linking fake_mp3
+        // Create project linking song_file
         let bundle = store
             .create_project(
                 CreateProjectParams {
@@ -1079,7 +1084,7 @@ mod tests {
                         album: None,
                         language: Some("en".to_string()),
                     },
-                    media_path: Some(fake_mp3.to_string_lossy().to_string()),
+                    media_path: Some(song_file.to_string_lossy().to_string()),
                     media_mode: Some(MediaMode::Linked),
                 },
                 12345,
@@ -1168,7 +1173,7 @@ mod tests {
         assert_eq!(restored.doc.unwrap().lines[0].text, "Version one");
 
         // Delete the linked external media -> missing: true on load!
-        std::fs::remove_file(&fake_mp3).unwrap();
+        std::fs::remove_file(&song_file).unwrap();
         let loaded = store.get_project(&pid, 12345).unwrap();
         assert_eq!(loaded.project.media.as_ref().unwrap().missing, Some(true));
     }
@@ -1196,8 +1201,8 @@ mod tests {
     fn copied_media_stays_when_the_original_is_deleted() {
         let ws_dir = tempdir().unwrap();
         let src_dir = tempdir().unwrap();
-        let src_audio = src_dir.path().join("demo.flac");
-        std::fs::write(&src_audio, b"fake flac payload").unwrap();
+        let src_audio = src_dir.path().join("demo.wav");
+        write_test_wav(&src_audio, 1);
 
         let store = WorkspaceStore::new(ws_dir.path()).unwrap();
         let bundle = store
@@ -1215,7 +1220,7 @@ mod tests {
         let pid = bundle.project.id.clone();
         let media = bundle.project.media.as_ref().unwrap();
         assert_eq!(media.mode, MediaMode::Copied);
-        assert_eq!(media.path, "media.flac");
+        assert_eq!(media.path, "media.wav");
         assert_eq!(media.kind, MediaKind::Audio);
 
         // Even after deleting original external file, copied media stays present!
@@ -1228,10 +1233,10 @@ mod tests {
     fn attach_media_clears_stale_work_cache_when_replacing_media() {
         let ws_dir = tempdir().unwrap();
         let media_dir = tempdir().unwrap();
-        let first_track = media_dir.path().join("first.mp3");
-        let second_track = media_dir.path().join("second.mp3");
-        std::fs::write(&first_track, b"first audio bytes").unwrap();
-        std::fs::write(&second_track, b"second audio bytes").unwrap();
+        let first_track = media_dir.path().join("first.wav");
+        let second_track = media_dir.path().join("second.wav");
+        write_test_wav(&first_track, 1);
+        write_test_wav(&second_track, 2);
 
         let store = WorkspaceStore::new(ws_dir.path()).unwrap();
         let bundle = store
@@ -1265,7 +1270,7 @@ mod tests {
         let updated = store
             .attach_media(&pid, &second_track, MediaMode::Linked)
             .unwrap();
-        assert!(updated.media.unwrap().path.ends_with("second.mp3"));
+        assert!(updated.media.unwrap().path.ends_with("second.wav"));
 
         assert!(!work_dir.join("source.wav").exists());
         assert!(!work_dir.join("audio.peaks.bin").exists());
@@ -1378,6 +1383,25 @@ mod tests {
     }
 
     #[test]
+    fn a_project_with_an_unusable_song_is_not_created() {
+        let ws = tempdir().unwrap();
+        let songs = tempdir().unwrap();
+        let broken = songs.path().join("broken.mp3");
+        std::fs::write(&broken, b"not a song").unwrap();
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        for path in [broken, songs.path().join("gone.mp3")] {
+            let params = CreateProjectParams {
+                name: "Harbor".to_string(),
+                meta: PartialSongMeta::default(),
+                media_path: Some(path.to_string_lossy().to_string()),
+                media_mode: None,
+            };
+            assert!(store.create_project(params, 0).is_err());
+            assert_eq!(std::fs::read_dir(ws.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
     fn deleting_removes_the_whole_project_and_never_reuses_its_name() {
         let ws = tempdir().unwrap();
         let store = WorkspaceStore::new(ws.path()).unwrap();
@@ -1423,8 +1447,8 @@ mod tests {
     fn details_saved_while_a_song_is_added_are_kept() {
         let ws = tempdir().unwrap();
         let songs = tempdir().unwrap();
-        let song = songs.path().join("song.mp3");
-        std::fs::write(&song, vec![7u8; 24 * 1024 * 1024]).unwrap();
+        let song = songs.path().join("song.wav");
+        write_test_wav(&song, 1200);
         let store = WorkspaceStore::new(ws.path()).unwrap();
         let pid = new_project(&store, "Harbor");
 

@@ -107,6 +107,9 @@ export interface TimelineRenderState {
   rangeEndIdx: number | null
   audioPeaks: Float32Array | null
   vocalsPeaks: Float32Array | null
+  /** Shown while there is no wave to draw: it is still loading, or could not be read. */
+  audioNote: string | null
+  vocalsNote: string | null
   hasMedia: boolean
   hasVocals: boolean
   holdTPreview: HoldTPreview | null
@@ -207,6 +210,8 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     rangeEndIdx,
     audioPeaks,
     vocalsPeaks,
+    audioNote,
+    vocalsNote,
     hasMedia,
     hasVocals,
     holdTPreview,
@@ -295,10 +300,10 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   // 2. Mix & Vocals Waveforms
   const drawWaveform = (
     peaks: Float32Array | null,
+    note: string | null,
     y: number,
     laneH: number,
     color: string,
-    seedOffset: number,
     active: boolean,
   ) => {
     const midY = y + laneH / 2
@@ -307,15 +312,25 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     ctx.fillRect(0, Math.round(midY), w, 1)
 
     if (!active) return
+    if (!peaks) {
+      // Never draw a wave that does not come from the song.
+      if (note) {
+        ctx.font = '500 11px "Inter", "Segoe UI", sans-serif'
+        ctx.fillStyle = 'rgba(200, 200, 200, 0.6)'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(note, 10, midY - 9)
+      }
+      return
+    }
 
     ctx.fillStyle = color
     const stepPx = 2
     for (let px = 0; px < w; px += stepPx) {
       const tMs = visibleStartMs + (px / pps) * 1000
-      if (tMs < 0 || tMs > durationMs) continue
+      if (tMs < 0 || tMs > durationMs || tMs >= peaks.length) continue
 
       let amp = 0
-      if (peaks && peaks.length > 0) {
+      if (peaks.length > 0) {
         const idx = Math.min(peaks.length - 1, Math.max(0, Math.floor(tMs)))
         const nextTMs = visibleStartMs + ((px + stepPx) / pps) * 1000
         const idxEnd = Math.min(peaks.length - 1, Math.max(idx, Math.floor(nextTMs)))
@@ -328,15 +343,6 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
         } else {
           amp = Math.max(0, Math.min(1, peaks[idx]))
         }
-      } else {
-        // Safe procedural fallback preview when .peaks.bin is unavailable
-        const s = tMs / 1000
-        const env =
-          0.35 +
-          0.35 * Math.abs(Math.sin(s * 1.9 + seedOffset)) +
-          0.25 * Math.abs(Math.sin(s * 7.3 + seedOffset * 2.1))
-        const detail = 0.4 + 0.6 * Math.abs(Math.sin(s * 23.1 + seedOffset))
-        amp = Math.min(0.92, env * detail * (seedOffset > 0 ? 0.72 : 0.82))
       }
 
       const barH = Math.max(1.5, amp * maxAmp * 2)
@@ -346,18 +352,18 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
 
   drawWaveform(
     audioPeaks,
+    audioNote,
     layout.audioY,
     heights.audio,
     'rgba(56, 189, 248, 0.78)',
-    0,
     hasMedia,
   )
   drawWaveform(
     vocalsPeaks,
+    vocalsNote,
     layout.vocalsY,
     heights.vocals,
     hasVocals ? 'rgba(52, 211, 153, 0.78)' : 'rgba(52, 211, 153, 0.22)',
-    1.7,
     hasVocals,
   )
 

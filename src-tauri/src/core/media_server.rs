@@ -313,6 +313,7 @@ async fn stream_file_with_range(path: PathBuf, headers: &HeaderMap) -> Response 
 mod tests {
     use super::*;
     use crate::core::projects::{CreateProjectParams, MediaMode, PartialSongMeta};
+    use crate::core::tags::write_test_wav;
     use tempfile::tempdir;
 
     #[test]
@@ -323,31 +324,6 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=-100", 1000), Some((900, 999)));
         assert_eq!(parse_byte_range("bytes=1000-1050", 1000), None);
         assert_eq!(parse_byte_range("bytes=200-100", 1000), None);
-    }
-
-    fn write_test_wav(path: &std::path::Path, seconds: u32) {
-        let sample_rate: u32 = 8000;
-        let num_samples = sample_rate * seconds;
-        let data_bytes = num_samples * 2;
-        let mut buf = Vec::with_capacity(44 + data_bytes as usize);
-        buf.extend_from_slice(b"RIFF");
-        buf.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-        buf.extend_from_slice(b"WAVE");
-        buf.extend_from_slice(b"fmt ");
-        buf.extend_from_slice(&16u32.to_le_bytes());
-        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
-        buf.extend_from_slice(&1u16.to_le_bytes()); // mono
-        buf.extend_from_slice(&sample_rate.to_le_bytes());
-        buf.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-        buf.extend_from_slice(&2u16.to_le_bytes());
-        buf.extend_from_slice(&16u16.to_le_bytes());
-        buf.extend_from_slice(b"data");
-        buf.extend_from_slice(&data_bytes.to_le_bytes());
-        for i in 0..num_samples {
-            let v = ((i as f32 * 0.1).sin() * 12000.0) as i16;
-            buf.extend_from_slice(&v.to_le_bytes());
-        }
-        std::fs::write(path, buf).unwrap();
     }
 
     #[tokio::test]
