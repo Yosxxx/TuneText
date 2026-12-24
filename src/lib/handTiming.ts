@@ -1,14 +1,20 @@
 import { toast } from 'sonner'
-import { countTimedLines } from '@/lib/steps'
+import { findUntimedWord } from '@/lib/steps'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 
-/** Seconds of song to hear before the next line that still needs its times. */
+/** How much of the song to hear again before the word that comes next. */
 const LEAD_IN_MS = 3000
+const REWIND_AFTER_UNDO_MS = 2000
 
-/** Go to the first line without word times and show the instructions. */
+export function isTimingByHand(): boolean {
+  const projectId = useProjectStore.getState().activeProject?.id
+  return projectId !== undefined && useUiStore.getState().handTimingId === projectId
+}
+
+/** Go to the first word without a time, or to the start when all have one, and show how it works. */
 export function beginTimingByHand(): void {
   const project = useProjectStore.getState().activeProject
   const editor = useEditorStore.getState()
@@ -18,9 +24,20 @@ export function beginTimingByHand(): void {
     return
   }
   const { lines } = editor.doc
-  const line = Math.max(0, lines.findIndex((l) => l.text.trim() && !l.words?.length))
-  editor.selectLine(line, 0)
-  usePlaybackStore.getState().seekTo(line > 0 ? Math.max(0, lines[line - 1].end_ms - LEAD_IN_MS) : 0)
+  const next = findUntimedWord(editor.doc)
+  const { lineIdx, wordIdx } = next ?? {
+    lineIdx: Math.max(0, lines.findIndex((l) => l.text.trim())),
+    wordIdx: 0,
+  }
+  const sungBefore = next
+    ? lines
+        .slice(0, lineIdx + 1)
+        .flatMap((l, li) => (li === lineIdx ? l.words?.slice(0, wordIdx) : l.words) ?? [])
+        .filter((w) => !w._parked)
+        .at(-1)
+    : undefined
+  editor.selectLine(lineIdx, wordIdx)
+  usePlaybackStore.getState().seekTo(Math.max(0, (sungBefore?.start_ms ?? 0) - LEAD_IN_MS))
 
   const ui = useUiStore.getState()
   ui.setSyncWhenReadyId(null)
@@ -31,10 +48,21 @@ export function beginTimingByHand(): void {
   }
 }
 
-/** Close the instructions. The step is ticked only when every line has its times. */
+/** Take back the last T and wind the song back, so the user can try that word again. */
+export function undoTap(): void {
+  const editor = useEditorStore.getState()
+  const last = editor.undoStack.at(-1)
+  const before = editor.doc
+  if (!editor.undo() || !last || !before) return
+  const { selectedLineIdx, selectedWordIdx } = last.selection
+  const word = selectedLineIdx !== null && before.lines[selectedLineIdx]?.words?.[selectedWordIdx ?? 0]
+  if (word && !word._parked) {
+    usePlaybackStore.getState().seekTo(Math.max(0, word.start_ms - REWIND_AFTER_UNDO_MS))
+  }
+}
+
+/** Close the instructions. The step gets its tick when every word has a time. */
 export function finishTimingByHand(): void {
   useUiStore.getState().setHandTimingId(null)
   usePlaybackStore.getState().setIsPlaying(false)
-  const { timed, total } = countTimedLines(useEditorStore.getState().doc)
-  if (total > 0 && timed === total) useProjectStore.getState().markTimed()
 }

@@ -339,12 +339,7 @@ fn rebuild_project(dir: &Path, pid: &str) -> Project {
             language: d.metadata.language.clone(),
         })
         .unwrap_or_else(|| PartialSongMeta::default().into_song_meta());
-    let synced = doc.is_some_and(|d| {
-        !d.lines.is_empty()
-            && d.lines
-                .iter()
-                .all(|l| l.text.trim().is_empty() || l.words.as_ref().is_some_and(|w| !w.is_empty()))
-    });
+    let synced = doc.is_some_and(|d| d.is_timed());
 
     // A song inside the project folder is found again. A song elsewhere has to be chosen again.
     let media = std::fs::read_dir(dir)
@@ -1109,6 +1104,7 @@ mod tests {
                 end_ms: 2000,
                 role: None,
                 shares_line: None,
+                untimed: None,
                 words: Some(vec![Word {
                     text: "Version ".to_string(),
                     start_ms: 1000,
@@ -1296,6 +1292,7 @@ mod tests {
                     end_ms: i as u64 * 1000 + 900,
                     role: None,
                     shares_line: None,
+                    untimed: None,
                     words: None,
                 })
                 .collect(),

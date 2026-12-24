@@ -44,20 +44,15 @@ export function retimeLineFromText(line: Line, newText: string): Line {
   if (line._shares_line != null) {
     baseLine._shares_line = line._shares_line
   }
-
-  if (newTokens.length === 0) {
-    baseLine.words = []
-    return baseLine
+  if (line._untimed) {
+    baseLine._untimed = true
   }
 
+  // Fixing the text of a line that nobody has timed must not invent times for its words.
   const oldWords = line.words ?? []
-  if (oldWords.length === 0) {
-    const n = newTokens.length
-    const span = Math.max(0, lineEnd - lineStart)
-    baseLine.words = newTokens.map((tok, idx) => ({
-      text: tok,
-      start_ms: Math.round(lineStart + (idx / n) * span),
-    }))
+  if (oldWords.length === 0) return baseLine
+  if (newTokens.length === 0) {
+    baseLine.words = []
     return baseLine
   }
 

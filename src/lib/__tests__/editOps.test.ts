@@ -442,7 +442,8 @@ describe('startHandTiming', () => {
 
   it('lets pasted lyrics be timed with T, line after line', () => {
     let doc = startHandTiming(plainDoc(), 0, 1000)
-    assert.deepEqual(doc.lines[0].words!.map((w) => w.start_ms), [1000, 1350])
+    // Nothing counts as timed before T was pressed for it.
+    assert.deepEqual(doc.lines[0].words!.map((w) => w._parked), [true, true])
 
     const first = tapStampWord(doc, 0, 0, 1000)
     assert.deepEqual([first.nextLineIdx, first.nextWordIdx], [0, 1])

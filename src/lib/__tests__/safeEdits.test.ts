@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Line, LyricsDoc, Word } from '../../types/lyrics.ts'
 import {
+  addLine,
   deleteLine,
   getEdgeRange,
   setEdgeTime,
@@ -9,6 +10,8 @@ import {
   setWordText,
   splitLineAt,
   splitLineBeforeWord,
+  startHandTiming,
+  tapStampWord,
 } from '../editOps.ts'
 import { applyQuickFix, scanIssues } from '../issues.ts'
 import { fmtSeconds, fmtTimeMs, parseTimeMs } from '../format.ts'
@@ -150,6 +153,34 @@ describe('fixes for overlapping lines', () => {
     const after = (start: number) => makeDoc(harbor(), line(start, start + 2000, [['next', start]]))
     assert.deepEqual(kinds(after(5900)), ['trim_overlap', 'mark_adlib'])
     assert.deepEqual(kinds(after(5000)), ['mark_adlib'])
+  })
+})
+
+describe('lines nobody has timed', () => {
+  const guess = (text: string, start: number): Line => ({ text, start_ms: start, end_ms: start + 900, _untimed: true })
+
+  it('stay marked until somebody gives them a time', () => {
+    const doc = makeDoc(guess('one two', 5000), guess('three four', 4000))
+    assert.deepEqual(scanIssues(doc), [], 'guesses are no timing problems')
+    assert.equal(setEdgeTime(doc, 0, null, 'start', 7000).lines[0]._untimed, undefined)
+    assert.equal(setEdgeTime(doc, 0, null, 'end', 7000).lines[0]._untimed, undefined)
+    assert.ok(splitLineAt(doc, 0, 5400).lines.slice(0, 2).every((l) => l._untimed))
+
+    const tapped = tapStampWord(startHandTiming(doc, 0, 1200), 0, 0, 1200).doc.lines[0]
+    assert.equal(tapped._untimed, undefined)
+    assert.deepEqual(tapped.words!.map((w) => w._parked === true), [false, true])
+
+    // The rest of the line is a problem only once every line has been started.
+    const kinds = (d: LyricsDoc) => scanIssues(d).map((i) => i.kind)
+    assert.deepEqual(kinds(makeDoc(tapped, guess('later', 9000))), [])
+    assert.ok(kinds(makeDoc(tapped)).includes('parked_word'))
+  })
+
+  it('new lines get word times only in lyrics that are timed', () => {
+    const added = addLine(makeDoc(guess('one two', 1000)), 9000, 'New line', true).doc.lines[1]
+    assert.deepEqual([added.words, added._untimed], [undefined, true])
+    const timed = addLine(makeDoc(harbor()), 9000, 'New line', true).doc.lines[1]
+    assert.equal(timed.words?.length, 2)
   })
 })
 

@@ -29,6 +29,17 @@ export function findRunningSync(
   )
 }
 
+/** The newest AI run of a project, when it stopped with an error. */
+export function findLastFailedSync(
+  jobs: Record<string, JobInfo>,
+  projectId: string,
+): JobInfo | null {
+  const last = Object.values(jobs)
+    .filter((j) => isSyncJob(j) && j.project_id === projectId)
+    .at(-1)
+  return last?.status === 'error' ? last : null
+}
+
 function isSetupError(message: string): boolean {
   return message.includes("AI isn't set up yet")
 }
@@ -249,6 +260,21 @@ function refreshLock(): void {
     .setLocked(Boolean(findRunningSync(useJobsStore.getState().jobs, projectId)))
 }
 
+/** Say how a job ended while the user is somewhere else, with the name of the song. */
+function reportJobElsewhere(job: JobInfo): void {
+  const project = useProjectStore.getState().projects.find((p) => p.id === job.project_id)
+  if (!project) return
+  const song = `"${project.title || project.name}"`
+  const reason = job.error ?? 'Unknown error'
+  if (isSyncJob(job)) {
+    if (job.status === 'done') toast.success(`AI timed ${song}.`)
+    else if (job.status === 'error') toast.error(`AI could not time ${song}: ${reason}`)
+  } else if (job.kind === 'download') {
+    if (job.status === 'done') toast.success(`The song for ${song} has arrived.`)
+    else if (job.status === 'error') toast.error(`The song for ${song} could not be downloaded: ${reason}`)
+  }
+}
+
 async function handleJobEnd(job: JobInfo): Promise<void> {
   if (job.kind === 'setup') {
     if (job.status === 'done') toast.success('AI is ready')
@@ -275,6 +301,7 @@ async function handleJobEnd(job: JobInfo): Promise<void> {
 
   const projectStore = useProjectStore.getState()
   if (projectStore.activeProject?.id !== job.project_id) {
+    reportJobElsewhere(job)
     void projectStore.refreshProjects()
     return
   }

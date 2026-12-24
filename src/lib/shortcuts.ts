@@ -1,4 +1,5 @@
 import {
+  countWords,
   getWordEffectiveEnd,
   holdEndStampWord,
   nudgeSelection,
@@ -9,7 +10,7 @@ import {
 } from '@/lib/editOps'
 import { commitTyping } from '@/lib/commitTyping'
 import { deleteLines, getActionLines } from '@/lib/lineActions'
-import { finishTimingByHand } from '@/lib/handTiming'
+import { finishTimingByHand, isTimingByHand, undoTap } from '@/lib/handTiming'
 import { soundEngine } from '@/engine/audio/soundEngine'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
@@ -28,9 +29,28 @@ const HOLD_T_THRESHOLD_MS = 140
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
-  const tag = target.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))
+  // Sliders and tick boxes take no text, so Space and T still belong to the song.
+  if (target instanceof HTMLInputElement) return !NO_TEXT_INPUTS.has(target.type)
+  return Boolean(target.closest('textarea, select, [contenteditable="true"]'))
+}
+
+const NO_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'color', 'file'])
+const SLIDER_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+])
+
+/** The slider itself uses these keys. */
+function isSliderKey(e: KeyboardEvent): boolean {
+  return (
+    e.target instanceof HTMLInputElement && e.target.type === 'range' && SLIDER_KEYS.has(e.key)
+  )
 }
 
 export function isModalDialogOpen(): boolean {
@@ -112,6 +132,8 @@ export function installStudioShortcuts(): () => void {
         const editor = useEditorStore.getState()
         if (keyLower === 'y' || e.shiftKey) {
           editor.redo()
+        } else if (isTimingByHand() && !editor.activeTransaction) {
+          undoTap()
         } else {
           editor.undo()
         }
@@ -119,7 +141,7 @@ export function installStudioShortcuts(): () => void {
       return
     }
 
-    if (editable || modalOpen) return
+    if (editable || modalOpen || isSliderKey(e)) return
 
     // Shortcuts modal (? or F1)
     if ((e.key === '?' && !mod && !e.altKey) || (e.key === 'F1' && !mod && !e.altKey)) {
@@ -279,22 +301,19 @@ export function installStudioShortcuts(): () => void {
         return
       }
 
-      const startMs = usePlaybackStore.getState().heardMs()
-      if (!line.words || line.words.length === 0) {
-        // Pasted lyrics have no separate words until they are timed.
-        editor.mutateDoc((d) => startHandTiming(d, lineIdx, startMs), {
-          label: 'Start timing line',
-        })
+      // Nothing can be timed while the song stands still, so T starts it.
+      if (isTimingByHand() && !usePlaybackStore.getState().isPlaying) {
+        e.preventDefault()
+        usePlaybackStore.getState().setIsPlaying(true)
+        return
       }
-      const words = useEditorStore.getState().doc?.lines[lineIdx]?.words ?? []
-      const wordIdx =
-        editor.selectedWordIdx != null && words[editor.selectedWordIdx]
-          ? editor.selectedWordIdx
-          : words.length > 0
-            ? 0
-            : null
 
-      if (wordIdx == null) return
+      if (countWords(line) === 0) return
+      const startMs = usePlaybackStore.getState().heardMs()
+      const wordIdx =
+        editor.selectedWordIdx != null && line.words?.[editor.selectedWordIdx]
+          ? editor.selectedWordIdx
+          : 0
 
       e.preventDefault()
       activeHold = {
@@ -354,7 +373,8 @@ export function installStudioShortcuts(): () => void {
     if (heldDurationMs >= HOLD_T_THRESHOLD_MS && endMs > hold.startMs) {
       editor.mutateDoc(
         (d) => {
-          const res = holdEndStampWord(d, hold.lineIdx, hold.wordIdx, hold.startMs, endMs)
+          const line = startHandTiming(d, hold.lineIdx, hold.startMs)
+          const res = holdEndStampWord(line, hold.lineIdx, hold.wordIdx, hold.startMs, endMs)
           nextLineIdx = res.nextLineIdx
           nextWordIdx = res.nextWordIdx
           return res.doc
@@ -366,7 +386,9 @@ export function installStudioShortcuts(): () => void {
     } else {
       editor.mutateDoc(
         (d) => {
-          const res = tapStampWord(d, hold.lineIdx, hold.wordIdx, hold.startMs)
+          // Pasted lyrics have no separate words until they are timed.
+          const line = startHandTiming(d, hold.lineIdx, hold.startMs)
+          const res = tapStampWord(line, hold.lineIdx, hold.wordIdx, hold.startMs)
           nextLineIdx = res.nextLineIdx
           nextWordIdx = res.nextWordIdx
           return res.doc

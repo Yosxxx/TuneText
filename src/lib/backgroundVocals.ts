@@ -74,6 +74,7 @@ function splitLine(line: Line): Line[] {
       out.role = 'bg'
       out._shares_line = part.shares
     }
+    if (line._untimed) out._untimed = true
     if (tokens) {
       out.words = words.map(({ end: _end, ...word }, wi) => {
         const isLast = wi === words.length - 1

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Check,
   ClipboardType,
@@ -35,9 +35,16 @@ import { EXPORT_ITEMS, requestExport } from '@/lib/exportLyrics'
 import { LANGUAGES, SYNC_QUALITIES } from '@/lib/format'
 import { beginTimingByHand, finishTimingByHand } from '@/lib/handTiming'
 import { usePendingLinks } from '@/lib/pendingLinks'
-import { countTimedLines, getSteps, type StepId } from '@/lib/steps'
+import {
+  countLines,
+  countTimedWords,
+  getSteps,
+  wordNumber,
+  type StepId,
+} from '@/lib/steps'
 import {
   downloadSong,
+  findLastFailedSync,
   findRunningDownload,
   findRunningSync,
   syncWhenReady,
@@ -125,9 +132,9 @@ function SongSource({ projectId }: { projectId: string }) {
   if (waiting) {
     return (
       <div className={card}>
-        <span className="text-xs font-medium text-foreground">Your song is waiting for AI setup</span>
+        <span className="text-xs font-medium text-foreground">Links need the AI setup</span>
         <p className="text-[10px] leading-relaxed text-muted-foreground">
-          It downloads by itself when the setup is done.
+          You do this once. Your song downloads by itself when it is done.
         </p>
         {setup ? (
           <JobProgress job={setup} />
@@ -173,6 +180,8 @@ function SongSource({ projectId }: { projectId: string }) {
 
 const NOTE = 'text-[11px] leading-relaxed text-muted-foreground'
 
+const DOUBLE_CLICK_MS = 400
+
 function Choice({
   icon: Icon,
   title,
@@ -186,13 +195,22 @@ function Choice({
   main?: boolean
   onClick: () => void
 }) {
+  const shownAt = useRef(0)
+  useEffect(() => {
+    shownAt.current = performance.now()
+  }, [])
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => {
+        // The second half of a double-click on what was here before must not choose anything.
+        if (performance.now() - shownAt.current > DOUBLE_CLICK_MS) onClick()
+      }}
       className={cn(
-        'flex w-full items-center gap-2.5 rounded-md border bg-surface-recessed px-2.5 py-2 text-left transition-colors outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring',
-        main ? 'border-primary' : 'border-border',
+        'flex w-full items-center gap-2.5 rounded-md border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        main
+          ? 'border-primary bg-primary/20 hover:bg-primary/30'
+          : 'border-border bg-surface-recessed hover:bg-accent/60',
       )}
     >
       <Icon className="size-4 shrink-0 text-playhead" />
@@ -373,6 +391,10 @@ function TimingStep({
   const waiting = useUiStore((s) => s.syncWhenReadyId === project.id)
   const setSyncWhenReadyId = useUiStore((s) => s.setSyncWhenReadyId)
   const byHand = useUiStore((s) => s.handTimingId === project.id)
+  const selectedLineIdx = useEditorStore((s) => s.selectedLineIdx)
+  const selectedWordIdx = useEditorStore((s) => s.selectedWordIdx)
+  const songWaits = usePendingLinks((s) => Boolean(s.links[project.id]))
+  const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
 
   const job = findRunningSync(jobs, project.id)
   if (job) {
@@ -388,16 +410,23 @@ function TimingStep({
     )
   }
 
+  const { timed, total } = countTimedWords(doc)
+
   if (byHand) {
-    const { timed, total } = countTimedLines(doc)
+    const word =
+      doc && selectedLineIdx !== null ? wordNumber(doc, selectedLineIdx, selectedWordIdx ?? 0) : 1
     return (
       <>
         <ol className="flex list-decimal flex-col gap-1 pl-4 text-xs leading-relaxed text-foreground">
           <li>Press Space to play the song.</li>
           <li>Press T each time a word starts.</li>
         </ol>
+        <p className="text-xs font-medium text-playhead">
+          Next: word {Math.min(word, total)} of {total}
+        </p>
         <p className={NOTE}>
-          Hold T for as long as a long word is sung. {timed} of {total} lines have times.
+          Hold T for as long as a long word is sung. Wrong tap? Ctrl+Z takes it back and rewinds the
+          song a little.
         </p>
         <Button onClick={finishTimingByHand}>
           <Check />
@@ -410,42 +439,84 @@ function TimingStep({
   if (!hasLyrics) return <p className={NOTE}>Add the lyrics first. Then AI or you can time them.</p>
   if (!songReady) return <p className={NOTE}>Add the song first. Then AI or you can time the lyrics.</p>
 
+  const needsSetup = isTauriRuntime() && getAiStatus(engineStatus, jobs) === 'setup'
+
   if (waiting) {
+    const setup = findRunningSetup(jobs)
+    const songMissing = songWaits || Boolean(findRunningDownload(jobs, project.id))
     return (
       <>
         <p className="text-xs leading-relaxed text-foreground">
-          AI starts by itself as soon as everything is ready.
+          {setup
+            ? 'AI is being set up. It starts on your lyrics by itself after that.'
+            : needsSetup
+              ? 'AI has to be set up first. Then it starts on your lyrics by itself.'
+              : songMissing
+                ? 'AI starts by itself when your song has arrived.'
+                : 'AI starts by itself as soon as everything is ready.'}
         </p>
+        {setup && <JobProgress job={setup} />}
+        {needsSetup && !setup && (
+          <Button onClick={() => setEngineSetupOpen(true)}>
+            <Sparkles />
+            Set up AI
+          </Button>
+        )}
         <Button variant="outline" onClick={() => setSyncWhenReadyId(null)}>
-          <X />
-          Don&apos;t start it
+          Choose again
         </Button>
       </>
     )
   }
 
-  const needsSetup = isTauriRuntime() && getAiStatus(engineStatus, jobs) === 'setup'
-  return (
+  const failed = findLastFailedSync(jobs, project.id)
+  const started = timed > 0 && !again
+  const letAi = (
     <>
       <Choice
-        main
+        main={!started}
         icon={Sparkles}
         title="Let AI do it"
         hint={
           needsSetup
             ? 'Needs a one-time download first. You are asked before it starts.'
-            : 'Listens to the song and times every word'
+            : started
+              ? 'Times the whole song again'
+              : 'Listens to the song and times every word'
         }
         onClick={() => void syncWhenReady()}
       />
       <AiOptions language={project.meta.language || 'en'} />
-      <Choice
-        icon={Hand}
-        title="Do it myself"
-        hint="Press T as each word starts"
-        onClick={beginTimingByHand}
-      />
-      {again && <p className={NOTE}>This replaces the times you have. Undo brings them back.</p>}
+    </>
+  )
+  const byMyself = (
+    <Choice
+      main={started}
+      icon={Hand}
+      title={started ? 'Go on myself' : 'Do it myself'}
+      hint={started ? 'From the first word without a time' : 'Press T as each word starts'}
+      onClick={beginTimingByHand}
+    />
+  )
+  return (
+    <>
+      {failed && (
+        <p role="alert" className="text-[11px] leading-relaxed text-status-err">
+          AI stopped last time: {failed.error ?? 'unknown reason'}
+        </p>
+      )}
+      {started && (
+        <p className="text-xs font-medium text-foreground">
+          {timed} of {total} words have times.
+        </p>
+      )}
+      {started ? byMyself : letAi}
+      {started ? letAi : byMyself}
+      {(again || started) && (
+        <p className={NOTE}>
+          {again ? 'This replaces' : 'AI replaces'} the times you have. Undo brings them back.
+        </p>
+      )}
     </>
   )
 }
@@ -454,7 +525,10 @@ function Finished({ onTimeAgain }: { onTimeAgain: () => void }) {
   return (
     <div className="flex flex-col gap-2 border-t border-border px-1 pt-3">
       <span className="text-xs font-semibold text-foreground">Play it and check</span>
-      <p className={NOTE}>Click any word that is off to fix it. Then save the timed lyrics.</p>
+      <p className={NOTE}>
+        Click a word that is off, and the Edit panel opens with the tools to fix it. You can also
+        drag words on the timeline. Then export.
+      </p>
       <DropdownMenu>
         <DropdownMenuTrigger className={cn(buttonVariants(), 'w-full')}>
           <Download />
@@ -492,6 +566,7 @@ export function StepsPanel() {
 }
 
 function Steps({ project }: { project: Project }) {
+  const engineStatus = useJobsStore((s) => s.engineStatus)
   const doc = useEditorStore((s) => s.doc)
   const jobs = useJobsStore((s) => s.jobs)
   const waitingLink = usePendingLinks((s) => Boolean(s.links[project.id]))
@@ -503,7 +578,8 @@ function Steps({ project }: { project: Project }) {
   const songOnItsWay = Boolean(findRunningDownload(jobs, project.id)) || waitingLink
   const job = findRunningSync(jobs, project.id)
   const { done, current } = getSteps({ hasSong, songOnItsWay, doc, synced: project.synced })
-  const lineCount = countTimedLines(doc).total
+  const lineCount = countLines(doc)
+  const linkNeedsSetup = isTauriRuntime() && waitingLink && getAiStatus(engineStatus, jobs) === 'setup'
 
   // Something was finished or undone: go on with the step that needs attention now.
   useEffect(() => setChosen(null), [current])
@@ -516,7 +592,15 @@ function Steps({ project }: { project: Project }) {
       <div className="flex flex-col gap-1 p-3">
         <Step
           number={1}
-          title={hasSong ? 'Song added' : songOnItsWay ? 'Your song is on its way' : 'Add the song'}
+          title={
+            hasSong
+              ? 'Song added'
+              : linkNeedsSetup
+                ? 'Set up AI to get your song'
+                : songOnItsWay
+                  ? 'Your song is on its way'
+                  : 'Add the song'
+          }
           done={done.song}
           open={open === 'song' || (!hasSong && songOnItsWay)}
           onToggle={() => toggle('song')}

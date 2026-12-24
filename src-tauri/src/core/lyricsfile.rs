@@ -38,6 +38,10 @@ pub struct Line {
     /// `previous` or `next`: this background part was written on that main line.
     #[serde(rename = "_shares_line", default, skip_serializing_if = "Option::is_none")]
     pub shares_line: Option<String>,
+    /// The line times are only spread over the song, nobody has timed this line yet. Saved, never
+    /// exported.
+    #[serde(rename = "_untimed", default, skip_serializing_if = "Option::is_none")]
+    pub untimed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<Word>>,
 }
@@ -70,6 +74,18 @@ pub struct LyricsDoc {
     pub metadata: LyricsMetadata,
     #[serde(default)]
     pub lines: Vec<Line>,
+}
+
+impl LyricsDoc {
+    /// True when every line with text has times for all its words.
+    pub fn is_timed(&self) -> bool {
+        !self.lines.is_empty()
+            && self.lines.iter().filter(|l| !l.text.trim().is_empty()).all(|l| {
+                l.words
+                    .as_ref()
+                    .is_some_and(|w| !w.is_empty() && w.iter().all(|w| w.parked != Some(true)))
+            })
+    }
 }
 
 impl Default for LyricsDoc {
@@ -166,6 +182,7 @@ pub fn export_yaml(doc: &LyricsDoc) -> Result<String, String> {
     let mut out = doc.clone();
     for line in &mut out.lines {
         line.shares_line = None;
+        line.untimed = None;
         if let Some(words) = &mut line.words {
             for i in 0..words.len() {
                 let natural = natural_word_end(words, i, line.end_ms);
@@ -394,6 +411,7 @@ pub fn doc_from_timed(pairs: &[(u64, String)], meta: &SongMeta, duration_ms: u64
             end_ms: effective_end.max(start.saturating_add(200)),
             role: None,
             shares_line: None,
+            untimed: None,
             words,
         });
     }
@@ -434,7 +452,11 @@ pub fn doc_from_plain(text: &str, meta: &SongMeta, duration_ms: u64) -> LyricsDo
         .map(|(i, t)| ((first + i as f64 * step).round() as u64, t))
         .collect();
 
-    doc_from_timed(&pairs, meta, duration_ms)
+    let mut doc = doc_from_timed(&pairs, meta, duration_ms);
+    for line in &mut doc.lines {
+        line.untimed = Some(true);
+    }
+    doc
 }
 
 /// Plain text export: one line per lyric line.
@@ -468,6 +490,7 @@ mod tests {
                     end_ms: 3500,
                     role: None,
                     shares_line: None,
+                    untimed: None,
                     words: Some(vec![
                         Word {
                             text: "Hello ".to_string(),
@@ -489,6 +512,7 @@ mod tests {
                     end_ms: 4200,
                     role: Some("bg".to_string()),
                     shares_line: None,
+                    untimed: None,
                     words: Some(vec![
                         Word {
                             text: "(yeah ".to_string(),
@@ -510,6 +534,7 @@ mod tests {
                     end_ms: 10000,
                     role: None,
                     shares_line: None,
+                    untimed: None,
                     words: None,
                 },
             ],
@@ -534,6 +559,29 @@ mod tests {
         assert!(saved.contains("_shares_line: previous"));
         assert_eq!(parse_yaml(&saved).unwrap().lines[1].shares_line.as_deref(), Some("previous"));
         assert!(!export_yaml(&doc).unwrap().contains("_shares_line"));
+    }
+
+    #[test]
+    fn plain_lyrics_say_that_their_times_are_guesses() {
+        let meta = SongMeta::default();
+        let plain = doc_from_plain("one two\nthree", &meta, 60_000);
+        assert!(plain.lines.iter().all(|l| l.untimed == Some(true)));
+        assert!(!plain.is_timed());
+        let saved = dump_yaml(&plain).unwrap();
+        assert_eq!(parse_yaml(&saved).unwrap(), plain);
+        assert!(!export_yaml(&plain).unwrap().contains("_untimed"));
+
+        let lrc = doc_from_lrc("[00:01.00]one two", &meta, 60_000).unwrap();
+        assert_eq!(lrc.lines[0].untimed, None);
+        assert!(!lrc.is_timed(), "the words still have no times");
+        let mut timed = lrc;
+        timed.lines[0].words = Some(vec![Word {
+            text: "one two".to_string(),
+            start_ms: 1000,
+            end_ms: None,
+            parked: None,
+        }]);
+        assert!(timed.is_timed());
     }
 
     #[test]

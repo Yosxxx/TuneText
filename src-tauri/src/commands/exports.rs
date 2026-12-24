@@ -38,14 +38,7 @@ pub fn import_lyrics_text(
         doc.metadata.language = proj.meta.language.clone();
     }
 
-    let has_word_sync = doc
-        .lines
-        .iter()
-        .any(|l| l.words.as_ref().map(|w| !w.is_empty()).unwrap_or(false));
-    let synced = match kind.as_str() {
-        "txt" => Some(false),
-        _ => Some(has_word_sync),
-    };
+    let synced = Some(doc.is_timed());
 
     store.save_project(SaveProjectParams {
         project_id: project_id.clone(),

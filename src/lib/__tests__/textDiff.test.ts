@@ -178,20 +178,15 @@ describe('retimeLineFromText', () => {
     assert.equal(updated.words?.[1]?.start_ms, 2700)
   })
 
-  it('distributes tokens evenly across [line.start_ms, line.end_ms] when oldWords is empty or missing', () => {
-    const line = makeLine(1000, 4000, [])
-    const updated = retimeLineFromText(line, 'one two three')
-
-    assert.equal(updated.words?.length, 3)
-    assert.equal(updated.words?.[0]?.start_ms, 1000)
-    assert.equal(updated.words?.[1]?.start_ms, 2000)
-    assert.equal(updated.words?.[2]?.start_ms, 3000)
-
-    const noWordsLine = makeLine(500, 1500, undefined, '')
-    const updatedNoWords = retimeLineFromText(noWordsLine, 'a b')
-    assert.equal(updatedNoWords.words?.length, 2)
-    assert.equal(updatedNoWords.words?.[0]?.start_ms, 500)
-    assert.equal(updatedNoWords.words?.[1]?.start_ms, 1000)
+  it('changes only the text of a line that nobody has timed', () => {
+    const line = { ...makeLine(1000, 4000, undefined, 'city lihgts'), _untimed: true }
+    assert.deepEqual(retimeLineFromText(line, 'city  lights '), {
+      text: 'city lights',
+      start_ms: 1000,
+      end_ms: 4000,
+      _untimed: true,
+    })
+    assert.equal(retimeLineFromText(makeLine(1000, 4000, []), 'one two').words, undefined)
   })
 
   it('handles punctuation/case normalization and pure-punctuation tokens without false matching', () => {

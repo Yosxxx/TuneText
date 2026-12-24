@@ -14,6 +14,8 @@ export interface Line {
   role?: LineRole | null
   /** Background part written on the same line as the main line before or after it. */
   _shares_line?: 'previous' | 'next' | null
+  /** The line times are only spread over the song: nobody has timed this line yet. */
+  _untimed?: boolean
   words?: Word[]
 }
 

@@ -64,6 +64,7 @@ function cloneDoc(doc: LyricsDoc): LyricsDoc {
       end_ms: Math.max(0, Math.round(line.end_ms)),
       ...(line.role != null ? { role: line.role } : {}),
       ...(line._shares_line != null ? { _shares_line: line._shares_line } : {}),
+      ...(line._untimed ? { _untimed: true } : {}),
       ...(line.words != null
         ? {
             words: line.words.map((w) => {
@@ -100,9 +101,13 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
 
   const issues: TimingIssue[] = []
   let prevLeadIdx: number | null = null
+  // While whole lines still wait for their times, a word without one is work to do, not a problem.
+  const inProgress = doc.lines.some((l) => l.text.trim() && !l.words?.length)
 
   for (let lineIdx = 0; lineIdx < doc.lines.length; lineIdx++) {
     const line = doc.lines[lineIdx]
+    // Guessed times cannot be wrong yet.
+    if (line._untimed) continue
     const lineDur = line.end_ms - line.start_ms
 
     if (line.role !== 'bg') {
@@ -185,6 +190,7 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
     for (let wordIdx = 0; wordIdx < words.length; wordIdx++) {
       const w = words[wordIdx]
       if (w._parked === true) {
+        if (inProgress) continue
         issues.push({
           id: `parked_word:${lineIdx}:${wordIdx}`,
           kind: 'parked_word',

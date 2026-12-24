@@ -36,6 +36,9 @@ function cloneLine(line: Line): Line {
   if (line._shares_line != null) {
     out._shares_line = line._shares_line
   }
+  if (line._untimed) {
+    out._untimed = true
+  }
   if (line.words != null) {
     out.words = line.words.map(cloneWord)
   }
@@ -460,6 +463,8 @@ export function moveLine(
   for (const line of affected) {
     shiftLineInPlace(line, safeDelta)
   }
+  // Somebody chose where this line is, so its time is no guess any more.
+  delete nextDoc.lines[lineIdx]._untimed
   return nextDoc
 }
 
@@ -475,6 +480,7 @@ export function trimLineEdge(
   const nextDoc = cloneDoc(doc)
   const line = nextDoc.lines[lineIdx]
   const target = roundMs(newMs)
+  delete line._untimed
 
   if (edge === 'start') {
     const oldStart = line.start_ms
@@ -775,36 +781,27 @@ export function moveWordAcrossLines(
   return nextDoc
 }
 
-function findNextPlayableTarget(
+/** The word sung after this one, with or without a time. */
+function findNextWord(
   doc: LyricsDoc,
   lineIdx: number,
   wordIdx: number,
 ): { nextLineIdx: number | null; nextWordIdx: number | null } {
-  const words = doc.lines[lineIdx]?.words
-  if (words) {
-    const sameLineNext = getNextPlacedWordIndex(words, wordIdx)
-    if (sameLineNext !== -1) {
-      return { nextLineIdx: lineIdx, nextWordIdx: sameLineNext }
-    }
+  if (doc.lines[lineIdx]?.words?.[wordIdx + 1]) {
+    return { nextLineIdx: lineIdx, nextWordIdx: wordIdx + 1 }
   }
   for (let li = lineIdx + 1; li < doc.lines.length; li++) {
-    const lw = doc.lines[li].words
-    if (!lw || lw.length === 0) {
-      // Pasted lyrics get their words when T starts timing the line.
-      if (doc.lines[li].text.trim()) return { nextLineIdx: li, nextWordIdx: null }
-      continue
-    }
-    const firstPlaced = getNextPlacedWordIndex(lw, -1)
-    if (firstPlaced !== -1) {
-      return { nextLineIdx: li, nextWordIdx: firstPlaced }
-    }
+    const { words, text } = doc.lines[li]
+    if (words && words.length > 0) return { nextLineIdx: li, nextWordIdx: 0 }
+    // Pasted lyrics get their words when T starts timing the line.
+    if (text.trim()) return { nextLineIdx: li, nextWordIdx: null }
   }
   return { nextLineIdx: null, nextWordIdx: null }
 }
 
 /**
- * Get a line without word times ready to be timed by hand from `stampMs`. Its words get a guess
- * that T then corrects one by one. The line before it ends here at the latest.
+ * Get a line without word times ready to be timed by hand from `stampMs`. Its words stay unplaced
+ * until T gives them their time. The line before it ends here at the latest.
  */
 export function startHandTiming(doc: LyricsDoc, lineIdx: number, stampMs: number): LyricsDoc {
   const line = doc.lines[lineIdx]
@@ -817,7 +814,12 @@ export function startHandTiming(doc: LyricsDoc, lineIdx: number, stampMs: number
   const target = nextDoc.lines[lineIdx]
   target.start_ms = start
   target.end_ms = start + tokens.length * GUESSED_WORD_MS
-  target.words = tokens.map((text, i) => ({ text, start_ms: start + i * GUESSED_WORD_MS }))
+  target.words = tokens.map((text, i) => ({
+    text,
+    start_ms: start + i * GUESSED_WORD_MS,
+    _parked: true,
+  }))
+  delete target._untimed
 
   const previous = nextDoc.lines[lineIdx - 1]
   const lastWord = previous?.words?.filter((w) => !w._parked).at(-1)
@@ -896,7 +898,7 @@ export function tapStampWord(
       : 0
   line.end_ms = Math.max(line.end_ms, line.start_ms + MIN_LINE_MS, minLineEnd, lastWordEnd)
 
-  const { nextLineIdx, nextWordIdx } = findNextPlayableTarget(nextDoc, lineIdx, wordIdx)
+  const { nextLineIdx, nextWordIdx } = findNextWord(nextDoc, lineIdx, wordIdx)
   return { doc: nextDoc, nextLineIdx, nextWordIdx }
 }
 
@@ -1042,6 +1044,10 @@ function cutLine(doc: LyricsDoc, lineIdx: number, k: number, fallbackMs: number)
   }
   if (line._shares_line === 'previous') left._shares_line = 'previous'
   if (line._shares_line === 'next') right._shares_line = 'next'
+  if (line._untimed) {
+    left._untimed = true
+    right._untimed = true
+  }
 
   if (words.length > 0) {
     for (const w of leftWords) {
@@ -1144,6 +1150,9 @@ export function mergeLines(doc: LyricsDoc, firstLineIdx: number): LyricsDoc {
   if (first.role != null) {
     merged.role = first.role
   }
+  if (first._untimed && second._untimed) {
+    merged._untimed = true
+  }
 
   if (first.words || second.words) {
     const firstWords: Word[] =
@@ -1174,21 +1183,22 @@ export function addLine(
   doc: LyricsDoc,
   startMs: number,
   text = 'New line',
+  /** The user did not choose this place in the song. */
+  guessed = false,
 ): { doc: LyricsDoc; lineIdx: number } {
   const nextDoc = cloneDoc(doc)
   const start = roundMs(startMs)
   const end = start + 2000
   const tokens = tokenizeSimple(text)
-  const words: Word[] = tokens.map((tok, i) => ({
-    text: tok,
-    start_ms: Math.round(start + (i / tokens.length) * (end - start)),
-  }))
-
-  const newLine: Line = {
-    text: tokens.join(''),
-    start_ms: start,
-    end_ms: end,
-    words,
+  const newLine: Line = { text: tokens.join(''), start_ms: start, end_ms: end }
+  // Lyrics that nobody has timed yet must not get word times this way.
+  if (doc.lines.some((l) => l.words?.some((w) => !w._parked))) {
+    newLine.words = tokens.map((tok, i) => ({
+      text: tok,
+      start_ms: Math.round(start + (i / tokens.length) * (end - start)),
+    }))
+  } else if (guessed) {
+    newLine._untimed = true
   }
 
   let insertIdx = nextDoc.lines.findIndex((l) => l.start_ms > start)

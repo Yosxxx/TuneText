@@ -11,6 +11,7 @@ import type {
   SaveReason,
   SongMeta,
 } from '@/types/project'
+import { isTimed } from '@/lib/steps'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { logAction, logError } from '@/lib/logger'
 import { soundEngine } from '@/engine/audio/soundEngine'
@@ -61,8 +62,6 @@ export interface ProjectStoreState {
   /** Pull in what a finished job wrote to disk, keeping playback position and Undo. */
   applyJobResult: (kind: 'sync' | 'resync' | 'separate' | 'download') => Promise<boolean>
   updateMeta: (patch: Partial<SongMeta>) => void
-  /** Remember that every word was timed by hand. */
-  markTimed: () => void
 }
 
 function createBrowserPreviewBundle(): ProjectBundle {
@@ -317,6 +316,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       return activeTransaction?.baselineDoc ?? doc
     }
     const savedDoc = finishedDoc()
+    const synced = isTimed(savedDoc, activeProject.synced)
 
     if (!isTauriRuntime()) {
       useEditorStore.getState().markClean()
@@ -339,7 +339,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         projectId: activeProject.id,
         doc: savedDoc,
         meta: activeProject.meta,
-        synced: activeProject.synced,
+        synced,
         reason,
       })
       modified = saved.modified
@@ -369,8 +369,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       local.synced === activeProject.synced
     if (isUnchanged) useEditorStore.getState().markClean()
 
-    // Only the date is new. Everything else on screen may have changed since the save began.
-    const project: Project = { ...local, modified }
+    // Only the date and the "timed" sign are new. Everything else on screen may have changed since the save began.
+    const project: Project = {
+      ...local,
+      modified,
+      synced: local.synced === activeProject.synced ? synced : local.synced,
+    }
     set((s) => ({
       saveLabel: isUnchanged ? 'Saved' : 'Unsaved',
       saveError: null,
@@ -840,19 +844,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           saveLabel: 'Unsaved',
         }
       })
-    },
-
-    markTimed: () => {
-      const { activeProject } = get()
-      if (!activeProject || activeProject.synced) return
-      logAction('project', 'markTimed', { projectId: activeProject.id })
-      const project: Project = { ...activeProject, synced: true }
-      set((s) => ({
-        activeProject: project,
-        activeBundle: s.activeBundle ? { ...s.activeBundle, project } : null,
-        saveLabel: 'Unsaved',
-      }))
-      useEditorStore.setState({ dirty: true })
     },
   }
 })

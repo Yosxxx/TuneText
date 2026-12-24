@@ -78,6 +78,11 @@ interface StoreBundleHarness {
   ) => Promise<boolean>
   syncWhenReady: () => Promise<void>
   installAutosave: () => () => void
+  beginTimingByHand: () => void
+  undoTap: () => void
+  usePlaybackStore: { getState: () => { getClockMs: () => number; setDurationMs: (ms: number) => void } }
+  tapStampWord: (doc: LyricsDoc, line: number, word: number, ms: number) => { doc: LyricsDoc }
+  startHandTiming: (doc: LyricsDoc, line: number, ms: number) => LyricsDoc
   leaveProject: (target: string) => Promise<void>
   leaveWithoutSaving: (target: string) => Promise<void>
   usePendingLinks: {
@@ -160,6 +165,9 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       import { downloadSong, installJobWatcher, startSync, syncWhenReady } from '@/lib/syncController'
       import { usePendingLinks } from '@/lib/pendingLinks'
       import { installAutosave } from '@/lib/autosave'
+      import { beginTimingByHand, undoTap } from '@/lib/handTiming'
+      import { usePlaybackStore } from '@/store/playbackStore'
+      import { tapStampWord, startHandTiming } from '@/lib/editOps'
       import { leaveProject, leaveWithoutSaving } from '@/lib/leaveProject'
       import { soundEngine } from '@/engine/audio/soundEngine'
       import { clearAppLogs, getAppLogs } from '@/lib/logger'
@@ -175,6 +183,11 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         syncWhenReady,
         usePendingLinks,
         installAutosave,
+        beginTimingByHand,
+        undoTap,
+        usePlaybackStore,
+        tapStampWord,
+        startHandTiming,
         leaveProject,
         leaveWithoutSaving,
         soundEngine,
@@ -638,6 +651,58 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(ran('save_project').length, savesBefore + 1)
       assert.match(JSON.stringify(ran('save_project').at(-1)!.args), /"role":"bg"/)
       assert.equal(editor().dirty, false)
+    })
+
+    describe('guided steps', () => {
+      const plain = (text: string, startMs: number) => ({ text, start_ms: startMs, end_ms: startMs + 900, _untimed: true })
+
+      it('goes on by hand at the first word without a time, and Undo rewinds the song', () => {
+        const { usePlaybackStore, tapStampWord, startHandTiming } = stores
+        usePlaybackStore.getState().setDurationMs(180_000)
+        const selection = () => {
+          const { selectedLineIdx, selectedWordIdx } = editor() as unknown as Record<string, number | null>
+          return [selectedLineIdx, selectedWordIdx]
+        }
+        editor().loadDoc({ ...makeDoc(''), lines: [plain('one two', 40_000), plain('three four five', 90_000)] }, true)
+        stores.beginTimingByHand()
+        assert.deepEqual(selection(), [0, 0])
+        assert.equal(usePlaybackStore.getState().getClockMs(), 0)
+
+        const taps: Array<[number, number, number]> = [[0, 0, 6000], [0, 1, 6500], [1, 0, 8000]]
+        for (const [line, word, ms] of taps) {
+          editor().mutateDoc((d) => tapStampWord(startHandTiming(d, line, ms), line, word, ms).doc)
+        }
+        stores.beginTimingByHand()
+        assert.deepEqual(selection(), [1, 1], 'at "four", not at a line after it')
+        assert.equal(usePlaybackStore.getState().getClockMs(), 5000)
+
+        ;(editor() as unknown as { selectLine: (l: number, w: number) => void }).selectLine(1, 1)
+        editor().mutateDoc((d) => tapStampWord(d, 1, 1, 20_000).doc)
+        stores.undoTap()
+        assert.equal(editor().doc?.lines[1].words?.[1]._parked, true)
+        assert.equal(usePlaybackStore.getState().getClockMs(), 18_000)
+      })
+
+      it('saves whether the lyrics are timed, also after Undo brought the times back', async () => {
+        const synced = () => (ran('save_project').at(-1)!.args.params as { synced: boolean }).synced
+        const untimed = { ...project, synced: false }
+        stores.useProjectStore.setState({ activeProject: untimed })
+        responses.import_lyrics_text = () => ({
+          project: untimed,
+          doc: { ...makeDoc(''), lines: [plain('other words', 1000)] },
+          has_vocals: false,
+          media_server_port: 41234,
+        })
+        await stores.useProjectStore.getState().importLyricsText('txt', 'other words')
+        stores.useProjectStore.getState().updateMeta({ title: 'x' })
+        await stores.useProjectStore.getState().saveActiveProject('manual')
+        assert.equal(synced(), false)
+        editor().undo()
+        editor().undo()
+        await stores.useProjectStore.getState().saveActiveProject('manual')
+        assert.equal(synced(), true)
+        assert.equal(stores.useProjectStore.getState().activeProject?.synced, true)
+      })
     })
 
     describe('never lose work', () => {

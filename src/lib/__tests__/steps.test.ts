@@ -1,7 +1,15 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Line, LyricsDoc } from '../../types/lyrics.ts'
-import { countTimedLines, getSteps, songTitleForSearch } from '../steps.ts'
+import {
+  countLines,
+  countTimedWords,
+  findUntimedWord,
+  getSteps,
+  isTimed,
+  songTitleForSearch,
+  wordNumber,
+} from '../steps.ts'
 
 const docOf = (...lines: Line[]): LyricsDoc => ({
   version: '1.0',
@@ -27,10 +35,26 @@ describe('getSteps', () => {
     assert.equal(s.done.song, false)
   })
 
-  it('does not call lyrics timed while a line has no words, or when nobody timed them', () => {
+  it('works out from the lyrics whether they are timed', () => {
     assert.equal(getSteps({ ...base, doc: docOf(timed, plain), synced: true }).current, 'timing')
-    assert.equal(getSteps({ ...base, doc: docOf(timed), synced: false }).current, 'timing')
-    assert.deepEqual(countTimedLines(docOf(timed, plain, { ...plain, text: ' ' })), { timed: 1, total: 2 })
+    assert.equal(getSteps({ ...base, doc: docOf(timed), synced: false }).current, null)
+    assert.equal(isTimed(null, true), false)
+
+    // A half-timed line does not count, unless the song was done and the user unplaced a word.
+    const half: Line = { ...timed, words: [timed.words![0], { ...timed.words![1], _parked: true }] }
+    assert.equal(isTimed(docOf(half), false), false)
+    assert.equal(isTimed(docOf(half), true), true)
+  })
+
+  it('counts words that really have a time and finds the first one without', () => {
+    const half: Line = { ...timed, words: [timed.words![0], { ...timed.words![1], _parked: true }] }
+    const doc = docOf(timed, { ...plain, text: ' ' }, half, { ...plain, text: 'three more words' })
+    assert.deepEqual(countTimedWords(doc), { timed: 3, total: 7 })
+    assert.equal(countLines(doc), 3)
+    assert.deepEqual(findUntimedWord(doc), { lineIdx: 2, wordIdx: 1 })
+    assert.equal(wordNumber(doc, 2, 1), 4)
+    assert.equal(wordNumber(doc, 3, 0), 5)
+    assert.equal(findUntimedWord(docOf(timed)), null)
   })
 })
 

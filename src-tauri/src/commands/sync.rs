@@ -160,6 +160,7 @@ fn parse_aligned_lines(data: &serde_json::Value) -> Result<Vec<Line>, String> {
             end_ms: l.end_ms,
             role: None,
             shares_line: None,
+            untimed: None,
             words: if l.words.is_empty() {
                 None
             } else {
@@ -1095,6 +1096,7 @@ mod tests {
             end_ms,
             role: role.map(|r| r.to_string()),
             shares_line: None,
+            untimed: None,
             words: None,
         }
     }
@@ -1106,6 +1108,7 @@ mod tests {
             end_ms,
             role: None,
             shares_line: None,
+            untimed: None,
             words: Some(vec![Word {
                 text: text.to_string(),
                 start_ms,

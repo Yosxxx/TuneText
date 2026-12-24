@@ -66,8 +66,8 @@ describe('Gate 2 boundary, scaling, and edge-case checks (passing)', () => {
     const tapped = tapStampWord(allParked, 0, 0, 1100)
     assert.equal(tapped.doc.lines[0].words![0]._parked, undefined)
     assert.equal(tapped.doc.lines[0].words![0].start_ms, 1100)
-    assert.equal(tapped.nextLineIdx, null)
-    assert.equal(tapped.nextWordIdx, null)
+    // The next word is the next one sung, also when it has no time yet.
+    assert.deepEqual([tapped.nextLineIdx, tapped.nextWordIdx], [0, 1])
 
     const zeroDur = makeDoc([makeLine(1000, 1000, [])])
     assert.deepEqual(
