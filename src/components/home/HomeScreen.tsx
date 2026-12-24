@@ -9,10 +9,10 @@ import {
   FolderPlus,
   Loader2,
   Music,
+  Pencil,
   RefreshCw,
   Search,
   Trash2,
-  Upload,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -35,8 +35,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { getAiStatus } from '@/lib/aiStatus'
+import { explainError } from '@/lib/errors'
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
 import { logAction } from '@/lib/logger'
+import { RenameInput } from '@/components/workspace/RenameInput'
 import { VideoQualitySelect } from '@/components/workspace/VideoQualitySelect'
 import { downloadSong, isSongLink } from '@/lib/syncController'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
@@ -83,8 +85,8 @@ export function HomeScreen() {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-background">
       {/* Studio Header Bar */}
-      <div className="border-b border-border bg-surface-recessed/70 px-6 py-5">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 md:flex-row md:items-center md:justify-between">
+      <div className="border-b border-border bg-surface-recessed/70 py-5">
+        <div className="mx-auto flex max-w-6xl px-6 flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-base font-semibold tracking-tight text-foreground">
@@ -101,7 +103,7 @@ export function HomeScreen() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              variant="default"
+              variant={projects.length === 0 ? 'outline' : 'default'}
               size="default"
               onClick={() => {
                 logAction('home', 'openNewProject')
@@ -118,27 +120,25 @@ export function HomeScreen() {
       {/* Main Content */}
       <ScrollArea className="flex-1">
         <div className="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-6">
-          {/* Quick-Create Drop Zone */}
+          {/* A plain button: files cannot be dropped here */}
           <button
             type="button"
             onClick={() => {
-              logAction('home', 'openNewProjectDropzone')
+              logAction('home', 'openNewProjectButton')
               setNewProjectOpen(true)
             }}
-            className="group relative flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-card/60 px-6 py-7 text-center transition-colors hover:border-playhead/60 hover:bg-card"
+            className="flex w-full items-center gap-4 rounded-lg border border-border bg-card px-5 py-4 text-left transition-colors hover:border-playhead/60 hover:bg-surface-elevated"
           >
-            <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-surface-recessed text-playhead transition-transform group-hover:scale-105">
-              <Upload className="size-4" />
-            </div>
-            <div className="space-y-0.5">
-              <div className="text-xs font-medium text-foreground">
-                Start with a song
-              </div>
-              <div className="text-[11px] text-muted-foreground">
-                Works with <span className="text-foreground/80">.mp3 · .flac · .wav · .m4a · .ogg</span> and{' '}
-                <span className="text-foreground/80">.mp4 · .mkv · .webm · .mov</span>
-              </div>
-            </div>
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Music className="size-5" />
+            </span>
+            <span className="flex flex-col gap-0.5">
+              <span className="text-sm font-medium text-foreground">Choose a song</span>
+              <span className="text-[11px] text-muted-foreground">
+                A song or video from your computer (.mp3, .flac, .wav, .m4a, .ogg, .mp4, .mkv, .webm,
+                .mov), or a YouTube link
+              </span>
+            </span>
           </button>
 
           {/* Recent Projects Toolbar */}
@@ -188,23 +188,9 @@ export function HomeScreen() {
                 </div>
                 <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
                   {projects.length === 0
-                    ? 'Start with a song above.'
+                    ? 'Choose a song above to make your first one.'
                     : 'Try another word.'}
                 </p>
-                {projects.length === 0 && (
-                  <div className="mt-4 flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        logAction('home', 'openNewProjectEmptyState')
-                        setNewProjectOpen(true)
-                      }}
-                    >
-                      <FolderPlus />
-                      New project
-                    </Button>
-                  </div>
-                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -276,6 +262,8 @@ export function ProjectCard({
   onConfirmDelete: () => void
 }) {
   const [imgFailed, setImgFailed] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const renameProject = useProjectStore((s) => s.renameProject)
   /** AI or a download still works on this project. Deleting it stops that. */
   const busy = useJobsStore((s) =>
     Object.values(s.jobs).find((j) => j.project_id === project.id && j.status === 'running'),
@@ -298,6 +286,7 @@ export function ProjectCard({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           onOpen()
@@ -323,7 +312,7 @@ export function ProjectCard({
                 <Music className="size-5 text-wave-vocals" />
               )}
             </div>
-            <span className="text-[10px] font-medium tracking-wider uppercase">
+            <span className="text-[11px] font-medium tracking-wider uppercase">
               {isVideo ? 'Video' : 'Song'}
             </span>
           </div>
@@ -333,7 +322,7 @@ export function ProjectCard({
         <div className="absolute top-2 left-2 z-20 flex items-center gap-1">
           <Badge variant="secondary" className="bg-background/85 backdrop-blur-xs">
             {isVideo ? <Film className="text-wave-audio" /> : <Music className="text-wave-vocals" />}
-            {isVideo ? 'Video' : 'Audio'}
+            {isVideo ? 'Video' : 'Song'}
           </Badge>
           {busy && (
             <Badge variant="default" className="bg-background/85 backdrop-blur-xs">
@@ -358,7 +347,7 @@ export function ProjectCard({
             </Badge>
           )}
           {project.duration_ms > 0 && (
-            <span className="font-timecode rounded border border-border bg-background/85 px-1.5 py-0.5 text-[10px] text-foreground/90 backdrop-blur-xs">
+            <span className="font-timecode rounded border border-border bg-background/85 px-1.5 py-0.5 text-[11px] text-foreground/90 backdrop-blur-xs">
               {fmtDurationShort(project.duration_ms)}
             </span>
           )}
@@ -368,49 +357,74 @@ export function ProjectCard({
       {/* Metadata Body */}
       <div className="flex flex-1 flex-col justify-between gap-2 p-3">
         <div className="min-w-0">
-          <div className="truncate text-xs font-semibold text-foreground group-hover:text-white">
-            {project.title || project.name}
-          </div>
+          {renaming ? (
+            <RenameInput
+              value={project.title || project.name}
+              label="Project name"
+              onDone={(name) => {
+                setRenaming(false)
+                if (name) void renameProject(project.id, name)
+              }}
+              className="h-6"
+            />
+          ) : (
+            <div className="truncate text-xs font-semibold text-foreground group-hover:text-white">
+              {project.title || project.name}
+            </div>
+          )}
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
             {project.artist || 'Unknown Artist'}
             {project.album ? ` · ${project.album}` : ''}
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-border-subtle pt-2 text-[10px] text-muted-foreground">
-          <span>Edited {fmtRelativeDate(project.modified)}</span>
+        <div
+          className="flex min-h-9 items-center justify-between gap-2 border-t border-border-subtle pt-2 text-[11px] text-muted-foreground"
+          onClick={(e) => confirmingDelete && e.stopPropagation()}
+        >
+          <span>
+            {!confirmingDelete
+              ? `Edited ${fmtRelativeDate(project.modified)}`
+              : project.media_copied
+                ? 'Deletes the lyrics and the downloaded song.'
+                : project.has_media
+                  ? 'Deletes the lyrics. Your song file stays.'
+                  : 'Deletes the lyrics.'}
+          </span>
 
-          <div
-            className="flex items-center gap-1"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
             {confirmingDelete ? (
               <>
-                <Button
-                  size="xs"
-                  variant="destructive"
-                  onClick={onConfirmDelete}
-                >
-                  {busy ? 'Stop and delete' : 'Confirm'}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={onRequestDelete}
-                >
+                <Button size="xs" variant="ghost" onClick={onRequestDelete}>
                   Cancel
+                </Button>
+                <Button size="xs" variant="destructive" onClick={onConfirmDelete}>
+                  {busy ? 'Stop and delete' : 'Delete project'}
                 </Button>
               </>
             ) : (
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                onClick={onRequestDelete}
-                title="Delete project"
-                className="opacity-0 transition-opacity group-hover:opacity-100 hover:text-status-err"
-              >
-                <Trash2 className="size-3" />
-              </Button>
+              <>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  onClick={() => setRenaming(true)}
+                  title="Rename project"
+                  aria-label="Rename project"
+                  className={CARD_ACTION}
+                >
+                  <Pencil className="size-3" />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  onClick={onRequestDelete}
+                  title="Delete project"
+                  aria-label="Delete project"
+                  className={cn(CARD_ACTION, 'hover:text-status-err')}
+                >
+                  <Trash2 className="size-3" />
+                </Button>
+              </>
             )}
           </div>
         </div>
@@ -418,6 +432,10 @@ export function ProjectCard({
     </div>
   )
 }
+
+/** Quiet until the mouse or the keyboard is on the card. */
+const CARD_ACTION =
+  'opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100'
 
 export function NewProjectModal({
   open,
@@ -505,7 +523,7 @@ export function NewProjectModal({
         setName(nextArtist ? `${nextArtist} - ${nextTitle}` : nextTitle)
       } catch (err) {
         // The file that was chosen before stays.
-        toast.error(String(err))
+        toast.error(explainError(err, 'file'))
       } finally {
         setExtracting(false)
       }
@@ -550,6 +568,8 @@ export function NewProjectModal({
         if (!next) reset()
         onOpenChange(next)
       }}
+      // The second half of a double-click, or a slip, must not throw the form away.
+      disablePointerDismissal
     >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
@@ -566,7 +586,7 @@ export function NewProjectModal({
               <label className="text-[11px] font-medium text-muted-foreground">
                 Song
               </label>
-              <div className="flex items-center rounded border border-border bg-surface-recessed p-0.5 text-[10px]">
+              <div className="flex items-center rounded border border-border bg-surface-recessed p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setSourceKind('file')}
@@ -597,6 +617,7 @@ export function NewProjectModal({
             {sourceKind === 'file' ? (
               <div className="flex items-center gap-2">
                 <Input
+                  aria-label="Song file"
                   value={mediaPath}
                   onChange={(e) => setMediaPath(e.target.value)}
                   placeholder="No file chosen"
@@ -615,12 +636,13 @@ export function NewProjectModal({
             ) : (
               <div className="flex flex-col gap-1">
                 <Input
+                  aria-label="YouTube link"
                   value={mediaUrlInput}
                   onChange={(e) => setMediaUrlInput(e.target.value)}
                   placeholder="https://www.youtube.com/watch?v=…"
                   className="font-timecode text-[11px]"
                 />
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-[11px] text-muted-foreground">
                   {needsSetup
                     ? 'Links need the one-time AI setup. You can start it after this step.'
                     : 'Paste a YouTube link. The download runs while you work.'}
@@ -630,7 +652,7 @@ export function NewProjectModal({
             )}
 
             {tags && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
                 <Badge variant="default">
                   {tags.kind === 'video' ? 'Video' : 'Audio'}
                 </Badge>
@@ -652,10 +674,11 @@ export function NewProjectModal({
           {/* Metadata Fields */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="col-span-2 flex flex-col gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">
+              <label htmlFor="new-name" className="text-[11px] font-medium text-muted-foreground">
                 Project name
               </label>
               <Input
+                id="new-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Artist - Song title"
@@ -663,8 +686,11 @@ export function NewProjectModal({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Title</label>
+              <label htmlFor="new-title" className="text-[11px] font-medium text-muted-foreground">
+                Title
+              </label>
               <Input
+                id="new-title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Song title"
@@ -672,8 +698,11 @@ export function NewProjectModal({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Artist</label>
+              <label htmlFor="new-artist" className="text-[11px] font-medium text-muted-foreground">
+                Artist
+              </label>
               <Input
+                id="new-artist"
                 value={artist}
                 onChange={(e) => setArtist(e.target.value)}
                 placeholder="Artist name"
@@ -681,8 +710,11 @@ export function NewProjectModal({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Album</label>
+              <label htmlFor="new-album" className="text-[11px] font-medium text-muted-foreground">
+                Album
+              </label>
               <Input
+                id="new-album"
                 value={album}
                 onChange={(e) => setAlbum(e.target.value)}
                 placeholder="Optional"
@@ -690,14 +722,14 @@ export function NewProjectModal({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Language</label>
+              <span className="text-[11px] font-medium text-muted-foreground">Language</span>
               <Select
                 value={language}
                 onValueChange={(val) => {
                   if (val) setLanguage(val)
                 }}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Language">
                   <SelectValue>
                     {(() => {
                       const match = LANGUAGES.find(([code]) => code === language)

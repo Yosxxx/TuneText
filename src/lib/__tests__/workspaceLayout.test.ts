@@ -5,6 +5,7 @@ import {
   LEGACY_DOCK_STORAGE_KEYS,
   PANEL_META,
   REQUIRED_PANELS,
+  findPanelPlace,
   migrateOrResetLayout,
   validateRestorableLayout,
   validateSerializedLayout,
@@ -27,14 +28,13 @@ function makeValidLayout(panelIds: readonly StudioPanelId[] = REQUIRED_PANELS): 
 }
 
 describe('workspaceLayout', () => {
-  it('uses bumped dock storage key and includes all 6 panels', () => {
-    assert.equal(DOCK_STORAGE_KEY, 'tunetext.dock.v3')
-    assert.deepEqual([...LEGACY_DOCK_STORAGE_KEYS], ['tunetext.dock.v1', 'tunetext.dock.v2'])
-    assert.equal(REQUIRED_PANELS.length, 6)
+  it('uses bumped dock storage key and includes all 5 panels', () => {
+    assert.equal(DOCK_STORAGE_KEY, 'tunetext.dock.v4')
+    assert.deepEqual([...LEGACY_DOCK_STORAGE_KEYS], ['tunetext.dock.v1', 'tunetext.dock.v2', 'tunetext.dock.v3'])
+    assert.equal(REQUIRED_PANELS.length, 5)
     assert.deepEqual(new Set(REQUIRED_PANELS), new Set([
       'program',
       'timeline',
-      'tools',
       'lyrics',
       'inspector',
       'sync',
@@ -51,7 +51,7 @@ describe('workspaceLayout', () => {
     }
     assert.deepEqual(
       REQUIRED_PANELS.map((id) => PANEL_META[id].title),
-      ['Preview', 'Timeline', 'Tools', 'Lyrics', 'Edit', 'Steps'],
+      ['Preview', 'Timeline', 'Lyrics', 'Edit', 'Steps'],
     )
   })
 
@@ -63,11 +63,11 @@ describe('workspaceLayout', () => {
     assert.equal(validateSerializedLayout([]), false)
     assert.equal(validateSerializedLayout({ grid: { root: {}, width: -1, height: 100 }, panels: valid.panels }), false)
 
-    const missingTools = makeValidLayout(REQUIRED_PANELS.filter((id) => id !== 'tools'))
-    assert.equal(validateSerializedLayout(missingTools), false)
+    const missingEdit = makeValidLayout(REQUIRED_PANELS.filter((id) => id !== 'inspector'))
+    assert.equal(validateSerializedLayout(missingEdit), false)
   })
 
-  it('migrateOrResetLayout accepts valid layouts and resets missing-tools, v1-shaped, or corrupt layouts', () => {
+  it('migrateOrResetLayout accepts valid layouts and resets missing-panel, v1-shaped, or corrupt layouts', () => {
     const valid = makeValidLayout()
     const okResult = migrateOrResetLayout(JSON.stringify(valid))
     assert.equal(okResult.valid, true)
@@ -85,7 +85,7 @@ describe('workspaceLayout', () => {
     assert.deepEqual(badStructRes, { valid: false, needsReset: true, layout: null, reason: 'invalid_structure' })
 
     // Simulate legacy v1 layout that predates standalone 'tools' panel
-    const v1Layout = makeValidLayout(REQUIRED_PANELS.filter((id) => id !== 'tools'))
+    const v1Layout = makeValidLayout(REQUIRED_PANELS.filter((id) => id !== 'inspector'))
     const v1Res = migrateOrResetLayout(JSON.stringify(v1Layout))
     assert.deepEqual(v1Res, { valid: false, needsReset: true, layout: null, reason: 'missing_panels' })
   })
@@ -101,5 +101,15 @@ describe('workspaceLayout', () => {
       }),
       false,
     )
+  })
+
+  it('opens a closed panel where it belongs, whatever else is open', () => {
+    const without = (...closed: StudioPanelId[]) => REQUIRED_PANELS.filter((id) => !closed.includes(id))
+    assert.deepEqual(findPanelPlace('timeline', without('timeline')), { direction: 'below' })
+    assert.deepEqual(findPanelPlace('lyrics', without('lyrics')), { next: 'program', direction: 'left' })
+    assert.deepEqual(findPanelPlace('lyrics', without('lyrics', 'program')), { next: 'sync', direction: 'left' })
+    assert.deepEqual(findPanelPlace('inspector', without('inspector')), { next: 'sync', direction: 'within' })
+    assert.deepEqual(findPanelPlace('sync', ['timeline']), { next: 'timeline', direction: 'above' })
+    for (const id of REQUIRED_PANELS) assert.ok(findPanelPlace(id, []).direction)
   })
 })

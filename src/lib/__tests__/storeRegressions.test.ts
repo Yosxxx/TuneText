@@ -80,7 +80,17 @@ interface StoreBundleHarness {
   installAutosave: () => () => void
   beginTimingByHand: () => void
   undoTap: () => void
-  usePlaybackStore: { getState: () => { getClockMs: () => number; setDurationMs: (ms: number) => void } }
+  usePlaybackStore: {
+    getState: () => {
+      getClockMs: () => number
+      setDurationMs: (ms: number) => void
+      playSpan: (startMs: number, endMs: number) => void
+      seekTo: (ms: number) => void
+      setIsPlaying: (playing: boolean) => void
+      isPlaying: boolean
+      stopAtMs: number | null
+    }
+  }
   tapStampWord: (doc: LyricsDoc, line: number, word: number, ms: number) => { doc: LyricsDoc }
   startHandTiming: (doc: LyricsDoc, line: number, ms: number) => LyricsDoc
   leaveProject: (target: string) => Promise<void>
@@ -681,6 +691,19 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         stores.undoTap()
         assert.equal(editor().doc?.lines[1].words?.[1]._parked, true)
         assert.equal(usePlaybackStore.getState().getClockMs(), 18_000)
+      })
+
+      it('plays one part of the song and forgets where to stop when the user takes over', () => {
+        const playback = () => stores.usePlaybackStore.getState()
+        playback().setDurationMs(180_000)
+        playback().playSpan(5000, 6000)
+        assert.deepEqual([playback().getClockMs(), playback().isPlaying, playback().stopAtMs], [5000, true, 6000])
+        playback().seekTo(9000)
+        assert.equal(playback().stopAtMs, null)
+        playback().playSpan(5000, 5010)
+        assert.equal(playback().stopAtMs, 5080, 'long enough to hear')
+        playback().setIsPlaying(false)
+        assert.equal(playback().stopAtMs, null)
       })
 
       it('saves whether the lyrics are timed, also after Undo brought the times back', async () => {

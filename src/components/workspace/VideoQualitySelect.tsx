@@ -36,7 +36,7 @@ export function VideoQualitySelect() {
           </SelectContent>
         </Select>
       </div>
-      <span className="text-[10px] leading-relaxed text-muted-foreground">
+      <span className="text-[11px] leading-relaxed text-muted-foreground">
         The sound is the best available at every quality. Lower ones download faster.
       </span>
     </div>

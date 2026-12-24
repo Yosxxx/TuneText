@@ -271,7 +271,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   // 1. Adaptive Time Ruler + subtle vertical grid
   const { major, minor } = chooseTickStepMs(pps)
   const firstMinor = Math.floor(visibleStartMs / minor) * minor
-  ctx.font = '10px "JetBrains Mono", ui-monospace, monospace'
+  ctx.font = '11px "JetBrains Mono", ui-monospace, monospace'
   ctx.textBaseline = 'top'
 
   for (let t = Math.max(0, firstMinor); t <= visibleEndMs + minor; t += minor) {
@@ -482,7 +482,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
         ctx.fill()
         ctx.stroke()
 
-        ctx.font = '500 10px "Inter", sans-serif'
+        ctx.font = '500 11px "Inter", sans-serif'
         ctx.fillStyle = '#F3E8FF'
         ctx.textBaseline = 'middle'
         ctx.fillText(word.text.trim(), px + 5, layout.parkedY + parkedPad + parkedH / 2)
@@ -550,7 +550,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
         ctx.beginPath()
         ctx.rect(x1 + 3, wy, cw - 6, wordH)
         ctx.clip()
-        ctx.font = '500 10.5px "Inter", sans-serif'
+        ctx.font = '500 11px "Inter", sans-serif'
         ctx.fillStyle = isSel ? '#FFFFFF' : 'rgba(232, 248, 240, 0.94)'
         ctx.textBaseline = 'middle'
         ctx.fillText(word.text.trim(), x1 + 5, wy + wordH / 2)

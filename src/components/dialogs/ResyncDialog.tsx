@@ -52,7 +52,7 @@ export function ResyncDialog() {
         <div className="max-h-40 overflow-y-auto rounded-md border border-border bg-surface-recessed px-2.5 py-2 text-[11px]">
           {chosen.map((line, i) => (
             <div key={first + i} className="flex min-w-0 items-baseline gap-2 py-0.5">
-              <span className="font-timecode w-5 shrink-0 text-right text-[10px] text-muted-foreground">
+              <span className="font-timecode w-5 shrink-0 text-right text-[11px] text-muted-foreground">
                 {first + i + 1}
               </span>
               <span className="truncate text-foreground/90">{line.text}</span>

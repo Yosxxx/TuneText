@@ -12,10 +12,13 @@ import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
 import { useProjectStore } from '@/store/projectStore'
 
+/** Wide enough for "Vocals" and its note. */
+const HEADER_WIDTH = 132
+
 export function TimelinePanel() {
   const hasVocals = useProjectStore((s) => s.hasVocals)
 
-  const [headerWidth, setHeaderWidth] = useState(112)
+  const [headerWidth, setHeaderWidth] = useState(HEADER_WIDTH)
   const [heights, setHeights] = useState<TrackHeights>({ ...DEFAULT_TRACK_HEIGHTS })
   const [fitNonce, setFitNonce] = useState(0)
 
@@ -105,7 +108,7 @@ export function TimelinePanel() {
                 key={t.key}
                 style={{ height: fitted[t.key] }}
                 className={cn(
-                  'relative flex items-center justify-between border-b border-[#303030] px-2 text-[10px]',
+                  'relative flex items-center justify-between border-b border-[#303030] px-2 text-[11px]',
                   t.key === 'ruler' ? 'bg-[#1B1B1B]' : 'bg-[#161616]',
                 )}
               >
@@ -114,7 +117,7 @@ export function TimelinePanel() {
                   <span className="truncate font-medium text-foreground/85">{t.label}</span>
                 </div>
                 {t.sub && (
-                  <span className="font-timecode shrink-0 rounded bg-[#222222] px-1 py-px text-[9px] text-muted-foreground">
+                  <span className="font-timecode shrink-0 rounded bg-[#222222] px-1 py-px text-[11px] text-muted-foreground">
                     {t.sub}
                   </span>
                 )}
@@ -135,14 +138,14 @@ export function TimelinePanel() {
           </div>
 
           {/* Bottom spacer aligned with the Timeline horizontal zoom/scroll bar */}
-          <div className="flex h-4 shrink-0 items-center border-t border-[#303030] bg-[#141414] px-2 text-[9px] text-muted-foreground/70">
-            Zoom / Pan
+          <div className="flex h-4 shrink-0 items-center border-t border-[#303030] bg-[#141414] px-2 text-[11px] text-muted-foreground">
+            Scroll
           </div>
 
           {/* Right edge resize sash for header column */}
           <div
             onMouseDown={startHeaderResize}
-            onDoubleClick={() => setHeaderWidth(112)}
+            onDoubleClick={() => setHeaderWidth(HEADER_WIDTH)}
             title="Drag to resize track headers"
             className="absolute top-0 right-0 bottom-0 w-1 cursor-ew-resize hover:bg-playhead/60"
           />

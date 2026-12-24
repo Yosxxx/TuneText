@@ -33,7 +33,7 @@ export function QualityPicker({ disabled = false }: { disabled?: boolean }) {
           </button>
         ))}
       </div>
-      <span className="text-[10px] text-muted-foreground">{selected.hint}</span>
+      <span className="text-[11px] text-muted-foreground">{selected.hint}</span>
     </div>
   )
 }

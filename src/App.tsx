@@ -9,6 +9,7 @@ import { ResyncDialog } from '@/components/dialogs/ResyncDialog'
 import { SaveHistoryDialog } from '@/components/dialogs/SaveHistoryDialog'
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog'
 import { UnsavedChangesDialog } from '@/components/dialogs/UnsavedChangesDialog'
+import { UserGuideDialog } from '@/components/dialogs/UserGuideDialog'
 import { HomeScreen } from '@/components/home/HomeScreen'
 import { DownloadProgressWidget } from '@/components/shell/DownloadProgressWidget'
 import { SyncBanner } from '@/components/shell/SyncBanner'
@@ -97,12 +98,15 @@ export function App() {
       <RelinkMediaDialog />
       <ShortcutsDialog />
       <UnsavedChangesDialog />
+      <UserGuideDialog />
       <StudioContextMenu />
       <DownloadProgressWidget />
 
       <Toaster
         theme="dark"
-        position="bottom-left"
+        // Over the picture: at the bottom, messages covered the timeline.
+        position="top-center"
+        offset={72}
         toastOptions={{
           classNames: {
             toast: '!bg-popover !border-border !text-popover-foreground !text-xs',

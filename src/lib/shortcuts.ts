@@ -11,7 +11,6 @@ import {
 import { commitTyping } from '@/lib/commitTyping'
 import { deleteLines, getActionLines } from '@/lib/lineActions'
 import { finishTimingByHand, isTimingByHand, undoTap } from '@/lib/handTiming'
-import { soundEngine } from '@/engine/audio/soundEngine'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import { useProjectStore } from '@/store/projectStore'
@@ -66,11 +65,60 @@ export function isModalDialogOpen(): boolean {
     ui.engineSetupOpen ||
     ui.pendingExport !== null ||
     ui.leaveBlocked !== null ||
+    ui.guideOpen ||
     (typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]')))
   )
 }
 
+/** An open menu or list uses the keys itself. Closed lists can stay in the page, hidden. */
+function isMenuOpen(): boolean {
+  return Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]')).some((el) =>
+    el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+  )
+}
+
+const PRESSABLE = 'button, a[href], [role="button"], [role="tab"], .dv-tab'
+
+/** Select a line or word as a click does, and take the song there. */
+function selectAt(lineIdx: number, wordIdx: number | null): void {
+  const editor = useEditorStore.getState()
+  const line = editor.doc?.lines[lineIdx]
+  if (!line) return
+  const word = wordIdx !== null ? line.words?.[wordIdx] : undefined
+  editor.selectLine(lineIdx, word ? wordIdx : null)
+  if (!line._untimed && !word?._parked) {
+    usePlaybackStore.getState().seekTo((word ?? line).start_ms)
+  }
+}
+
+/** Up and Down go through the lines, Ctrl with Left and Right through the words. */
+function moveSelection(e: KeyboardEvent): boolean {
+  const { doc, selectedLineIdx, selectedWordIdx } = useEditorStore.getState()
+  if (!doc || doc.lines.length === 0 || e.altKey || e.shiftKey) return false
+  const mod = e.ctrlKey || e.metaKey
+  if (!mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const step = e.key === 'ArrowDown' ? 1 : -1
+    selectAt(Math.max(0, Math.min(doc.lines.length - 1, (selectedLineIdx ?? -step) + step)), null)
+    return true
+  }
+  if (mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && selectedLineIdx !== null) {
+    const step = e.key === 'ArrowRight' ? 1 : -1
+    const count = doc.lines[selectedLineIdx]?.words?.length ?? 0
+    const next = (selectedWordIdx ?? (step === 1 ? -1 : count)) + step
+    if (next >= 0 && next < count) selectAt(selectedLineIdx, next)
+    return true
+  }
+  return false
+}
+
 export function installStudioShortcuts(): () => void {
+  // Space belongs to the song, also after a click on a button. Only somebody who goes through the
+  // buttons with Tab wants it to press the one that has the focus.
+  let usingTabKey = false
+  const onPointerDown = () => {
+    usingTabKey = false
+  }
+
   let activeHold: ActiveHoldT | null = null
 
   const clearHold = () => {
@@ -81,6 +129,7 @@ export function installStudioShortcuts(): () => void {
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') usingTabKey = true
     const ui = useUiStore.getState()
     if (ui.view !== 'workspace') return
 
@@ -109,6 +158,8 @@ export function installStudioShortcuts(): () => void {
         return
       }
     }
+
+    if (isMenuOpen()) return
 
     const editable = isEditableElement(e.target)
     const modalOpen = isModalDialogOpen()
@@ -142,6 +193,19 @@ export function installStudioShortcuts(): () => void {
     }
 
     if (editable || modalOpen || isSliderKey(e)) return
+    if (
+      usingTabKey &&
+      (e.key === ' ' || e.key === 'Enter') &&
+      e.target instanceof HTMLElement &&
+      e.target.matches(PRESSABLE)
+    ) {
+      return
+    }
+    if (moveSelection(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
 
     // Shortcuts modal (? or F1)
     if ((e.key === '?' && !mod && !e.altKey) || (e.key === 'F1' && !mod && !e.altKey)) {
@@ -244,9 +308,9 @@ export function installStudioShortcuts(): () => void {
           const word = selectedWordIdx != null ? line.words?.[selectedWordIdx] : undefined
           if (word && !word._parked && selectedWordIdx != null) {
             const endMs = getWordEffectiveEnd(line, selectedWordIdx)
-            soundEngine.auditionSpan(word.start_ms, endMs)
+            usePlaybackStore.getState().playSpan(word.start_ms, endMs)
           } else {
-            soundEngine.auditionSpan(line.start_ms, line.end_ms)
+            usePlaybackStore.getState().playSpan(line.start_ms, line.end_ms)
           }
         }
       }
@@ -409,11 +473,13 @@ export function installStudioShortcuts(): () => void {
   window.addEventListener('keydown', onKeyDown, { capture: true })
   window.addEventListener('keyup', onKeyUp, { capture: true })
   window.addEventListener('blur', clearHold)
+  window.addEventListener('pointerdown', onPointerDown, { capture: true })
 
   return () => {
     clearHold()
     window.removeEventListener('keydown', onKeyDown, { capture: true })
     window.removeEventListener('keyup', onKeyUp, { capture: true })
     window.removeEventListener('blur', clearHold)
+    window.removeEventListener('pointerdown', onPointerDown, { capture: true })
   }
 }

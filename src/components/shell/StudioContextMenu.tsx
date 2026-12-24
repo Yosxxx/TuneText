@@ -18,7 +18,6 @@ import {
   Unlink,
   Volume2,
 } from 'lucide-react'
-import { soundEngine } from '@/engine/audio/soundEngine'
 import {
   addLine,
   canSplitLine,
@@ -167,7 +166,7 @@ export function StudioContextMenu() {
         icon: <Volume2 className="size-3.5 text-wave-audio" />,
         disabled: !line,
         onSelect: () => {
-          if (line) soundEngine.auditionSpan(line.start_ms, line.end_ms)
+          if (line) usePlaybackStore.getState().playSpan(line.start_ms, line.end_ms)
         },
       },
       {
@@ -262,7 +261,7 @@ export function StudioContextMenu() {
         onSelect: () => {
           if (line && word && !word._parked) {
             const endMs = getWordEffectiveEnd(line, menu.wordIdx)
-            soundEngine.auditionSpan(word.start_ms, endMs)
+            usePlaybackStore.getState().playSpan(word.start_ms, endMs)
           }
         },
       },
@@ -491,7 +490,7 @@ export function StudioContextMenu() {
           return (
             <div
               key={`hdr:${idx}`}
-              className="truncate px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
+              className="truncate px-2 py-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
             >
               {row.title}
             </div>
@@ -522,7 +521,7 @@ export function StudioContextMenu() {
             </span>
             <span className="flex-1 truncate">{row.label}</span>
             {row.shortcut && (
-              <span className="font-timecode ml-2 shrink-0 text-[10px] text-muted-foreground">
+              <span className="font-timecode ml-2 shrink-0 text-[11px] text-muted-foreground">
                 {row.shortcut}
               </span>
             )}

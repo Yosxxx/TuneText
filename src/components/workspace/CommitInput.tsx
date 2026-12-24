@@ -62,7 +62,7 @@ export function CommitInput({ value, onCommit, label, disabled, className }: Com
         className={cn(problem && 'border-status-err', className)}
       />
       {problem && (
-        <p role="alert" className="text-[10px] leading-snug text-status-err">
+        <p role="alert" className="text-[11px] leading-snug text-status-err">
           {problem}
         </p>
       )}

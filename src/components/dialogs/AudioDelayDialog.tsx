@@ -262,7 +262,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
           </DialogTitle>
           <DialogDescription>
             Speakers and Bluetooth headphones play sound a little late. Fix that here so words land on time when you press{' '}
-            <kbd className="rounded border border-border bg-surface-recessed px-1 py-0.5 font-timecode text-[10px] text-foreground">
+            <kbd className="rounded border border-border bg-surface-recessed px-1 py-0.5 font-timecode text-[11px] text-foreground">
               T
             </kbd>
             .
@@ -276,7 +276,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
               <div className="flex items-center gap-2">
                 <Volume2 className="size-3.5 text-wave-audio" />
                 <span className="text-xs font-medium text-foreground">Tap along</span>
-                <Badge variant="outline" className="font-timecode text-[10px]">
+                <Badge variant="outline" className="font-timecode text-[11px]">
                   80 BPM
                 </Badge>
               </div>
@@ -362,7 +362,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
                   ? 'Tap here or press Space on every click you hear'
                   : 'Press Start, then tap along with the clicks'}
               </span>
-              <span className="font-timecode text-[10px] text-muted-foreground">
+              <span className="font-timecode text-[11px] text-muted-foreground">
                 {tapOffsets.length > 0
                   ? `${tapOffsets.length} ${tapOffsets.length === 1 ? 'tap' : 'taps'} · delay ${delayMs} ms`
                   : 'Your taps set the delay for you'}
@@ -413,7 +413,7 @@ export function AudioDelayDialog({ open, onOpenChange }: AudioDelayDialogProps) 
             />
 
             <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span className="text-[10px] text-muted-foreground">Common values:</span>
+              <span className="text-[11px] text-muted-foreground">Common values:</span>
               <div className="flex items-center gap-1">
                 {QUICK_PRESETS.map((preset) => (
                   <Button

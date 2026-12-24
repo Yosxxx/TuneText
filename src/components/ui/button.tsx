@@ -16,15 +16,15 @@ const buttonVariants = cva(
           'text-muted-foreground hover:bg-accent/70 hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
         destructive:
           'bg-destructive/15 text-status-err border-destructive/30 hover:bg-destructive/25',
-        link: 'text-primary underline-offset-4 hover:underline',
+        link: 'text-playhead underline-offset-4 hover:underline',
       },
       size: {
         default: 'h-7 gap-1.5 px-2.5 text-xs',
-        xs: "h-5 gap-1 rounded px-1.5 text-[11px] [&_svg:not([class*='size-'])]:size-3",
+        xs: "h-6 gap-1 rounded px-1.5 text-[11px] [&_svg:not([class*='size-'])]:size-3",
         sm: 'h-6 gap-1 rounded px-2 text-[11px]',
         lg: 'h-8 gap-1.5 px-3 text-xs',
         icon: 'size-7',
-        'icon-xs': "size-5 rounded [&_svg:not([class*='size-'])]:size-3",
+        'icon-xs': "size-6 rounded [&_svg:not([class*='size-'])]:size-3",
         'icon-sm': 'size-6 rounded',
       },
     },

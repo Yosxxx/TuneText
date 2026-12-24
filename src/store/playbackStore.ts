@@ -21,12 +21,19 @@ export interface PlaybackStoreState {
   setIsPlaying: (playing: boolean) => void
   togglePlay: () => void
   heardMs: () => number
+  /** Playing stops here by itself. Set while one line or word plays. */
+  stopAtMs: number | null
+  /** Play only this part of the song, with the marker and the words following along. */
+  playSpan: (startMs: number, endMs: number) => void
   setStemMode: (mode: StemMode) => void
   setAudioDelayMs: (ms: number) => void
   setPlaybackRate: (rate: number) => void
   setDurationMs: (ms: number) => void
   setLoopRange: (range: { startMs: number; endMs: number } | null) => void
 }
+
+/** Shorter than this nobody hears anything. */
+const SHORTEST_SPAN_MS = 80
 
 // Module-scope imperative playback clock so 60-120fps ticks cause ZERO React re-renders.
 let _clockMs = 0
@@ -74,6 +81,14 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     }
   },
 
+  stopAtMs: null,
+
+  playSpan: (startMs, endMs) => {
+    get().seekTo(startMs)
+    set({ stopAtMs: Math.max(startMs + SHORTEST_SPAN_MS, endMs) })
+    get().setIsPlaying(true)
+  },
+
   seekTo: (ms) => {
     const clamped = Math.round(clampClockMs(ms, get().durationMs))
     _clockMs = clamped
@@ -83,6 +98,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     set((s) => ({
       seekNonce: s.seekNonce + 1,
       seekTargetMs: clamped,
+      stopAtMs: null,
     }))
   },
 
@@ -93,7 +109,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     }
     if (playing !== wasPlaying) {
       logAction('playback', playing ? 'play' : 'pause', { ms: Math.round(_clockMs) })
-      set({ isPlaying: playing })
+      set(playing ? { isPlaying: true } : { isPlaying: false, stopAtMs: null })
     }
   },
 

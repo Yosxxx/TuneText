@@ -1,4 +1,5 @@
 import { AlertTriangle, Clock } from 'lucide-react'
+import { problemClass } from '@/lib/problemStyle'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
@@ -17,6 +18,7 @@ export function StatusBar() {
   const doc = useEditorStore((s) => s.doc)
   const dirty = useEditorStore((s) => s.dirty)
   const issueCount = useEditorStore((s) => s.issues.length)
+  const hasError = useEditorStore((s) => s.issues.some((i) => i.severity === 'error'))
   const jumpToIssue = useEditorStore((s) => s.jumpToIssue)
 
   const toolMeta = STUDIO_TOOLS.find((t) => t.id === activeTool) ?? STUDIO_TOOLS[0]
@@ -25,7 +27,7 @@ export function StatusBar() {
   const wordCount = lines.reduce((acc, l) => acc + (l.words?.length ?? 0), 0)
 
   return (
-    <footer className="flex h-6 w-full shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[10px] text-muted-foreground select-none">
+    <footer className="flex h-7 w-full shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[11px] text-muted-foreground select-none">
       {/* Left: Active tool and what it does */}
       <div className="flex min-w-0 items-center gap-2">
         {view === 'workspace' ? (
@@ -34,7 +36,7 @@ export function StatusBar() {
               <span className="font-timecode text-playhead">{toolMeta.key}</span>
               <span>{toolMeta.label}</span>
             </span>
-            <span className="hidden truncate text-muted-foreground/80 md:inline">
+            <span className="hidden truncate text-muted-foreground md:inline">
               {toolMeta.hint}
             </span>
           </>
@@ -52,7 +54,7 @@ export function StatusBar() {
                 <button
                   type="button"
                   onClick={() => jumpToIssue(1)}
-                  className="inline-flex items-center gap-1 rounded bg-status-warn/15 px-1.5 py-px font-medium text-status-warn transition-colors hover:bg-status-warn/25"
+                  className={problemClass(hasError)}
                   title="Go to the next timing problem (N)"
                 >
                   <AlertTriangle className="size-2.5" />
@@ -65,7 +67,7 @@ export function StatusBar() {
             <button
               type="button"
               onClick={() => setAudioDelayOpen(true)}
-              className="font-timecode inline-flex items-center gap-1 rounded px-1 py-px text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+              className="font-timecode inline-flex h-6 items-center gap-1 rounded px-1 text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
               title="Fix audio delay"
             >
               <Clock className="size-2.5 text-wave-audio" />

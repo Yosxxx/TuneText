@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { History, Loader2, RotateCcw } from 'lucide-react'
+import { History, Loader2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -116,7 +116,7 @@ export function SaveHistoryDialog() {
                         <span className="text-xs font-medium text-foreground">
                           {fmtSnapshotTimestamp(entry.time)}
                         </span>
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-[11px] text-muted-foreground">
                           ({fmtRelativeDate(entry.time)})
                         </span>
                         <Badge
@@ -132,7 +132,7 @@ export function SaveHistoryDialog() {
                         </Badge>
                       </div>
 
-                      <div className="font-timecode flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                      <div className="font-timecode flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                         <span>
                           {entry.lines} {entry.lines === 1 ? 'line' : 'lines'} · {entry.words}{' '}
                           {entry.words === 1 ? 'word' : 'words'}
@@ -149,7 +149,7 @@ export function SaveHistoryDialog() {
                       {restoring ? (
                         <Loader2 className="animate-spin" />
                       ) : (
-                        <RotateCcw className="size-3" />
+                        <History className="size-3" />
                       )}
                       Restore
                     </Button>

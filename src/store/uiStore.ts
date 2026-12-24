@@ -86,6 +86,8 @@ export interface UiStoreState {
   fitTimelineNonce: number
   layoutApplyNonce: number
   panelFocusRequest: PanelFocusRequest | null
+  /** Panels that are open, and the ones in front that can be seen. */
+  panels: { open: StudioPanelId[]; visible: StudioPanelId[] }
   syncQuality: SyncQuality
   videoQuality: VideoQuality
   karaokePreview: boolean
@@ -102,6 +104,7 @@ export interface UiStoreState {
   /** Export waiting for the user to decide what to do about words without a time. */
   pendingExport: ExportFormat | null
   engineSetupOpen: boolean
+  guideOpen: boolean
   /** Set while the user wants to leave but the last changes could not be saved. */
   leaveBlocked: LeaveTarget | null
   /** Project being timed by hand, while the instructions are on screen. */
@@ -136,6 +139,8 @@ export interface UiStoreState {
   setPendingExport: (format: ExportFormat | null) => void
   setEngineSetupOpen: (open: boolean) => void
   setLeaveBlocked: (target: LeaveTarget | null) => void
+  setGuideOpen: (open: boolean) => void
+  setPanels: (panels: { open: StudioPanelId[]; visible: StudioPanelId[] }) => void
   setHandTimingId: (projectId: string | null) => void
   setSyncWhenReadyId: (projectId: string | null) => void
   openContextMenu: (menu: StudioContextMenuState) => void
@@ -161,6 +166,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   fitTimelineNonce: 0,
   layoutApplyNonce: 0,
   panelFocusRequest: null,
+  panels: { open: [], visible: [] },
   syncQuality: 'balanced',
   videoQuality: readVideoQuality(),
   karaokePreview: true,
@@ -177,6 +183,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   resyncRange: null,
   pendingExport: null,
   engineSetupOpen: false,
+  guideOpen: false,
   leaveBlocked: null,
   handTimingId: null,
   syncWhenReadyId: null,
@@ -305,6 +312,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set({ pendingExport })
   },
   setLeaveBlocked: (leaveBlocked) => set({ leaveBlocked }),
+  setGuideOpen: (guideOpen) => set({ guideOpen }),
+  setPanels: (panels) =>
+    set((s) =>
+      // The layout reports very often. Only a real change may redraw the menus.
+      s.panels.open.join() === panels.open.join() &&
+      s.panels.visible.join() === panels.visible.join()
+        ? s
+        : { panels },
+    ),
   setHandTimingId: (handTimingId) => set({ handTimingId }),
   setSyncWhenReadyId: (syncWhenReadyId) => set({ syncWhenReadyId }),
   setEngineSetupOpen: (engineSetupOpen) => {

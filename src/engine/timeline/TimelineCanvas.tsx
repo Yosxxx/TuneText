@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { soundEngine } from '@/engine/audio/soundEngine'
 import { TimelineDragController, type DragContextParams } from '@/engine/timeline/dragController'
 import { hitTestTimeline } from '@/engine/timeline/hitTest'
 import {
@@ -572,14 +571,12 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       }
       const endMs = getWordEffectiveEnd(line, hit.wordIdx)
       editor.selectWord(hit.lineIdx, hit.wordIdx)
-      playback.seekTo(w.start_ms)
-      soundEngine.auditionSpan(w.start_ms, endMs)
+      usePlaybackStore.getState().playSpan(w.start_ms, endMs)
       return
     }
 
     editor.selectLine(hit.lineIdx, null)
-    playback.seekTo(line.start_ms)
-    soundEngine.auditionSpan(line.start_ms, line.end_ms)
+    usePlaybackStore.getState().playSpan(line.start_ms, line.end_ms)
   }
 
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {

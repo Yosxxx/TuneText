@@ -130,6 +130,16 @@ export function LyricsPanel() {
     syncToClock(usePlaybackStore.getState().getClockMs())
   }, [lines, syncToClock])
 
+  // Keep the selected line in sight, and the keyboard focus on it when the list has it.
+  const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const list = listRef.current
+    if (selectedLineIdx === null || !list) return
+    const row = list.querySelector<HTMLElement>(`[data-line="${selectedLineIdx}"]`)
+    row?.scrollIntoView({ block: 'nearest' })
+    if (document.activeElement?.matches('[data-line]')) row?.focus({ preventScroll: true })
+  }, [selectedLineIdx])
+
   // Range bounds if Shift+Click range is active
   const rangeBounds = useMemo(() => {
     if (rangeAnchorIdx === null || rangeEndIdx === null) return null
@@ -217,21 +227,29 @@ export function LyricsPanel() {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-card">
       {/* Compact Header Toolbar */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-recessed px-2">
+      <div className="@container flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-recessed px-2">
         <div className="flex items-center gap-1">
-          <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!activeProject || locked}>
+          <Button
+            size="xs"
+            variant="secondary"
+            onClick={handleAddLine}
+            disabled={!activeProject || locked}
+            title="New line"
+            aria-label="New line"
+          >
             <Plus />
-            New line
+            <span className="hidden @[23rem]:inline">New line</span>
           </Button>
           <Button
             size="xs"
             variant="ghost"
             onClick={() => setAddLyricsOpen(true)}
             disabled={!activeProject || locked}
-            title="Paste lyrics, open a file, or search online"
+            title="Add lyrics: paste them, open a file, or search online"
+            aria-label="Add lyrics"
           >
             <FileUp />
-            Add lyrics
+            <span className="hidden @[23rem]:inline">Add lyrics</span>
           </Button>
           {selectedLineIdx !== null && (
             <Button
@@ -245,10 +263,11 @@ export function LyricsPanel() {
                 }
               }}
               disabled={!activeProject || locked}
-              title="Time the selected line(s) again with AI"
+              title="Time again: AI times the selected lines"
+              aria-label="Time again"
             >
               <RefreshCw />
-              Time again
+              <span className="hidden @[23rem]:inline">Time again</span>
             </Button>
           )}
         </div>
@@ -279,7 +298,7 @@ export function LyricsPanel() {
             onClick={() => {
               if (issues.length > 0) jumpToIssue(1)
             }}
-            className={cn('cursor-pointer', lines.length === 0 && 'hidden')}
+            className={cn('inline-flex h-6 cursor-pointer items-center', lines.length === 0 && 'hidden')}
             title={
               issues.length > 0
                 ? 'Go to the next timing problem (N)'
@@ -338,7 +357,7 @@ export function LyricsPanel() {
             </Button>
           </div>
         ) : (
-          <div className="divide-y divide-border-subtle">
+          <div ref={listRef} className="divide-y divide-border-subtle">
             {lines.map((line, li) => {
               const isSelected = selectedLineIdx === li
               const inRange =
@@ -359,6 +378,15 @@ export function LyricsPanel() {
               return (
                 <div
                   key={`${li}-${line.start_ms}`}
+                  data-line={li}
+                  // One stop for the Tab key. Up and Down then go through the lines.
+                  tabIndex={li === (selectedLineIdx ?? 0) ? 0 : -1}
+                  aria-current={isSelected}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.target !== e.currentTarget) return
+                    e.preventDefault()
+                    startEditingLine(li, line.text)
+                  }}
                   onClick={(e) => {
                     if (isEditing) return
                     if (e.shiftKey) {
@@ -410,14 +438,9 @@ export function LyricsPanel() {
                   {/* Line Number, Role & Timecode */}
                   <div className="flex w-16 shrink-0 flex-col gap-0.5 pt-0.5">
                     <div className="flex items-center gap-1">
-                      <span className="font-timecode text-[10px] text-muted-foreground/70">
+                      <span className="font-timecode text-[11px] text-muted-foreground">
                         {String(li + 1).padStart(2, '0')}
                       </span>
-                      {line.role === 'bg' && (
-                        <Badge variant="bg" title="Background vocal" className="px-1 py-0 text-[8.5px]">
-                          BG
-                        </Badge>
-                      )}
                       {lineIssues && lineIssues.length > 0 && (
                         <span
                           title={lineIssues.map((i) => i.message).join(' · ')}
@@ -432,12 +455,17 @@ export function LyricsPanel() {
                     </div>
                     <span
                       className={cn(
-                        'font-timecode text-[10px]',
-                        line._untimed ? 'text-muted-foreground/70' : 'text-timecode/85',
+                        'font-timecode text-[11px]',
+                        line._untimed ? 'text-muted-foreground' : 'text-timecode/85',
                       )}
                     >
                       {line._untimed ? 'Not timed' : fmtTimeMs(line.start_ms)}
                     </span>
+                    {line.role === 'bg' && (
+                      <span title="Background vocal" className="text-[11px] text-indigo-300">
+                        Background
+                      </span>
+                    )}
                   </div>
 
                   {/* Interactive Word Spans or Inline LCS Editor */}
@@ -502,7 +530,7 @@ export function LyricsPanel() {
                               className={cn(
                                 'rounded px-0.5 whitespace-pre transition-colors',
                                 word._parked
-                                  ? 'bg-track-parked/15 text-track-parked'
+                                  ? 'bg-track-parked/15 text-purple-300'
                                   : wSelected
                                     ? 'bg-track-word/25 text-white ring-1 ring-track-word/70'
                                     : wActive
@@ -542,9 +570,11 @@ export function LyricsPanel() {
       </ScrollArea>
 
       {/* Bottom Tip */}
-      <div className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[10px] text-muted-foreground">
-        <span>Double-click to edit · Shift+click to select several</span>
-        <span className="font-timecode">{lines.length} lines</span>
+      <div className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[11px] text-muted-foreground">
+        <span className="truncate" title="Double-click a line to edit it. Shift+click selects several lines.">
+          Double-click to edit
+        </span>
+        <span className="font-timecode shrink-0">{lines.length} lines</span>
       </div>
     </div>
   )

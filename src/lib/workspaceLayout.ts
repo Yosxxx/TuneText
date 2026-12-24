@@ -1,18 +1,20 @@
 export type StudioPanelId =
   | 'program'
   | 'timeline'
-  | 'tools'
   | 'lyrics'
   | 'inspector'
   | 'sync'
 
-export const DOCK_STORAGE_KEY = 'tunetext.dock.v3'
-export const LEGACY_DOCK_STORAGE_KEYS = ['tunetext.dock.v1', 'tunetext.dock.v2'] as const
+export const DOCK_STORAGE_KEY = 'tunetext.dock.v4'
+export const LEGACY_DOCK_STORAGE_KEYS = [
+  'tunetext.dock.v1',
+  'tunetext.dock.v2',
+  'tunetext.dock.v3',
+] as const
 
 export const REQUIRED_PANELS: readonly StudioPanelId[] = [
   'program',
   'timeline',
-  'tools',
   'lyrics',
   'inspector',
   'sync',
@@ -38,12 +40,6 @@ export const PANEL_META: Record<StudioPanelId, PanelMeta> = {
     minWidth: 320,
     minHeight: 140,
   },
-  tools: {
-    id: 'tools',
-    title: 'Tools',
-    minWidth: 44,
-    minHeight: 44,
-  },
   lyrics: {
     id: 'lyrics',
     title: 'Lyrics',
@@ -62,6 +58,32 @@ export const PANEL_META: Record<StudioPanelId, PanelMeta> = {
     minWidth: 240,
     minHeight: 180,
   },
+}
+
+export interface PanelPlace {
+  /** The panel to open next to. Left out: along the edge of the whole window. */
+  next?: StudioPanelId
+  direction: 'left' | 'right' | 'above' | 'below' | 'within'
+}
+
+/** Where a closed panel belongs. The first place whose neighbour is open is used. */
+const HOME_PLACES: Record<StudioPanelId, readonly PanelPlace[]> = {
+  lyrics: [{ next: 'program', direction: 'left' }, { next: 'sync', direction: 'left' }],
+  program: [
+    { next: 'lyrics', direction: 'right' },
+    { next: 'sync', direction: 'left' },
+    { next: 'inspector', direction: 'left' },
+  ],
+  sync: [{ next: 'inspector', direction: 'within' }, { next: 'program', direction: 'right' }],
+  inspector: [{ next: 'sync', direction: 'within' }, { next: 'program', direction: 'right' }],
+  timeline: [{ direction: 'below' }],
+}
+
+export function findPanelPlace(id: StudioPanelId, open: readonly StudioPanelId[]): PanelPlace {
+  return (
+    HOME_PLACES[id].find((place) => !place.next || open.includes(place.next)) ??
+    (open.includes('timeline') ? { next: 'timeline', direction: 'above' } : { direction: 'right' })
+  )
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

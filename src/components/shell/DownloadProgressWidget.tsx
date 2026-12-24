@@ -7,6 +7,8 @@ import { usePendingLinks } from '@/lib/pendingLinks'
 import { downloadSong } from '@/lib/syncController'
 import { cn } from '@/lib/utils'
 import { useJobsStore } from '@/store/jobsStore'
+import { useProjectStore } from '@/store/projectStore'
+import { useUiStore } from '@/store/uiStore'
 import type { JobInfo } from '@/types/jobs'
 
 /** A finished download needs no action, so its card closes by itself. */
@@ -61,6 +63,11 @@ export function DownloadProgressWidget() {
     [jobs, dismissedIds],
   )
 
+  const projectId = useProjectStore((s) => s.activeProject?.id)
+  const stepsVisible = useUiStore((s) => s.view === 'workspace' && s.panels.visible.includes('sync'))
+  const shownInSteps =
+    job?.kind === 'download' && job.project_id === projectId && stepsVisible ? job.id : null
+
   const lastLink = usePendingLinks((s) => (job ? s.lastTried[job.project_id] : undefined))
   const doneId = job?.status === 'done' ? job.id : null
   useEffect(() => {
@@ -72,7 +79,8 @@ export function DownloadProgressWidget() {
     return () => clearTimeout(timer)
   }, [doneId])
 
-  if (!job) return null
+  // The Steps panel already shows this download, with its own Cancel button.
+  if (!job || (job.status === 'running' && job.id === shownInSteps)) return null
 
   const isSetup = job.kind === 'setup'
   const pct = clampProgressPercent(job)
@@ -152,7 +160,7 @@ export function DownloadProgressWidget() {
             )}
           />
         </svg>
-        <span className="font-timecode relative z-10 text-[10px] font-semibold tabular-nums">
+        <span className="font-timecode relative z-10 text-[11px] font-semibold tabular-nums">
           {pct}%
         </span>
       </button>
@@ -184,7 +192,7 @@ export function DownloadProgressWidget() {
                     ? 'Setting up AI'
                     : 'Downloading song'}
             </div>
-            <div className="truncate text-[10px] text-muted-foreground" title={isError ? undefined : job.step}>
+            <div className="truncate text-[11px] text-muted-foreground" title={isError ? undefined : job.step}>
               {isError
                 ? 'Your project is unchanged'
                 : job.step || (isDone ? 'Added to your project' : 'Preparing download…')}
@@ -221,7 +229,7 @@ export function DownloadProgressWidget() {
       {/* A bar stuck at some percent says nothing once the download has failed. */}
       {!isError && (
         <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[10px]">
+          <div className="flex items-center justify-between text-[11px]">
             <span className="text-muted-foreground">
               {isRunning ? 'Progress' : isDone ? 'Completed' : 'Error'}
             </span>

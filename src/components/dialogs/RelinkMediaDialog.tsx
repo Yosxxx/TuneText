@@ -100,7 +100,7 @@ export function RelinkMediaDialog() {
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-1 rounded-md border border-border bg-surface-recessed p-3">
-            <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
               {missing ? 'It used to be here' : 'Current file'}
             </span>
             <div className={cn('font-timecode break-all text-[11px]', missing && 'text-status-warn')}>

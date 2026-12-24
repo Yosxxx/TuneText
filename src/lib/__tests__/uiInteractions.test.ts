@@ -47,7 +47,6 @@ interface BundledUiHarness {
   HomeScreen: ReactTypes.ComponentType<Record<string, unknown>>
   ProjectCard: ReactTypes.ComponentType<Record<string, unknown>>
   NewProjectModal: ReactTypes.ComponentType<Record<string, unknown>>
-  ToolsPanel: ReactTypes.ComponentType<Record<string, unknown>>
   ToolStrip: ReactTypes.ComponentType<Record<string, unknown>>
   DownloadProgressWidget: ReactTypes.ComponentType<Record<string, unknown>>
   selectDownloadJob: (
@@ -194,7 +193,6 @@ describe('UI component interaction and regression checks (real React SSR via esb
         DropdownMenuLabel,
       } from '@/components/ui/dropdown-menu'
       import { HomeScreen, ProjectCard, NewProjectModal } from '@/components/home/HomeScreen'
-      import { ToolsPanel } from '@/components/workspace/panels/ToolsPanel'
       import { ToolStrip } from '@/components/workspace/ToolStrip'
       import {
         DownloadProgressWidget,
@@ -224,7 +222,6 @@ describe('UI component interaction and regression checks (real React SSR via esb
         HomeScreen,
         ProjectCard,
         NewProjectModal,
-        ToolsPanel,
         ToolStrip,
         DownloadProgressWidget,
         selectDownloadJob,
@@ -514,27 +511,16 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.doesNotMatch(cardHtml, /h-20 w-20/)
   })
 
-  it('ToolsPanel renders Select, Shift and Split only, and ToolStrip renders no tools', () => {
-    const { React, renderToStaticMarkup, ToolsPanel, ToolStrip } = ui
-
-    const toolsHtml = renderToStaticMarkup(React.createElement(ToolsPanel))
-    assert.match(toolsHtml, /role="toolbar"/)
-    for (const toolId of ['select', 'shift', 'split']) {
-      assert.match(toolsHtml, new RegExp(`data-tool="${toolId}"`))
+  it('the timeline bar has the tools with their names, and one look for what is on', () => {
+    const { React, renderToStaticMarkup, ToolStrip } = ui
+    const html = renderToStaticMarkup(React.createElement(ToolStrip))
+    assert.match(html, /role="toolbar"/)
+    for (const [id, name] of [['select', 'Select'], ['shift', 'Shift'], ['split', 'Split']]) {
+      assert.match(html, new RegExp(`data-tool="${id}"`))
+      assert.match(html, new RegExp(`<span>${name}</span>`))
     }
-    for (const key of ['V', 'A', 'C']) {
-      assert.match(toolsHtml, new RegExp(`data-shortcut="${key}"`))
-    }
-
-    assert.equal(toolsHtml.match(/data-tool=/g)?.length, 3)
-
-    const stripHtml = renderToStaticMarkup(React.createElement(ToolStrip))
-    assert.match(stripHtml, /Snap/)
-    assert.match(stripHtml, /Follow/)
-    assert.match(stripHtml, /Song/)
-    assert.match(stripHtml, /Fit/)
-    assert.doesNotMatch(stripHtml, /data-tool=/)
-    assert.doesNotMatch(readableText(stripHtml), /stem|px\/s/i)
+    for (const text of ['Snap', 'Follow', 'Whole song']) assert.match(html, new RegExp(text))
+    assert.doesNotMatch(readableText(html), /\bsync\b/i)
   })
 
   it('DownloadProgressWidget shows a full progress card straight away, for downloads and the AI setup', () => {

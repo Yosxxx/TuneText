@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { CommitInput } from '@/components/workspace/CommitInput'
-import { soundEngine, soundEngineActiveForStem } from '@/engine/audio/soundEngine'
 import { commitTyping } from '@/lib/commitTyping'
 import {
   detachWordBreathGap,
@@ -38,7 +37,7 @@ import { usePlaybackStore } from '@/store/playbackStore'
 
 const NUDGE_STEPS = [-200, -50, -10, 10, 50, 200] as const
 const PAUSE_LENGTHS = [80, 150, 300] as const
-const HEADING = 'text-[10px] font-semibold tracking-wider text-muted-foreground uppercase'
+const HEADING = 'text-[11px] font-semibold tracking-wider text-muted-foreground uppercase'
 
 export function InspectorPanel() {
   const doc = useEditorStore((s) => s.doc)
@@ -53,7 +52,6 @@ export function InspectorPanel() {
   const cancelTransaction = useEditorStore((s) => s.cancelTransaction)
 
   const seekTo = usePlaybackStore((s) => s.seekTo)
-  const setIsPlaying = usePlaybackStore((s) => s.setIsPlaying)
 
   const lines = doc?.lines ?? []
   const line =
@@ -195,16 +193,7 @@ export function InspectorPanel() {
     seekTo(expectedNext)
   }
 
-  const handleAudition = () => {
-    const start = Math.max(0, activeStartMs)
-    const end = Math.max(start + 80, activeEndMs)
-    seekTo(start)
-    if (soundEngineActiveForStem(usePlaybackStore.getState().stemMode)) {
-      soundEngine.auditionSpan(start, end)
-    } else {
-      setIsPlaying(true)
-    }
-  }
+  const handleAudition = () => usePlaybackStore.getState().playSpan(activeStartMs, activeEndMs)
 
   const handleToggleBreathGap = () => {
     if (!word || selectedWordIdx === null || word._parked) return
@@ -254,7 +243,7 @@ export function InspectorPanel() {
             {line.role === 'bg' && <Badge variant="bg">Background vocal</Badge>}
             {isParked && <Badge variant="parked">Unplaced</Badge>}
           </div>
-          <span className="font-timecode text-[10px] text-muted-foreground">
+          <span className="font-timecode text-[11px] text-muted-foreground">
             {isParked || line._untimed ? 'no time yet' : fmtTimeMs(activeStartMs)}
           </span>
         </div>
@@ -263,7 +252,7 @@ export function InspectorPanel() {
         {selectionIssues.length > 0 && (
           <>
             <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-status-warn uppercase">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-status-warn uppercase">
                 <AlertTriangle className="size-3" />
                 <span>Timing problems ({selectionIssues.length})</span>
               </div>
@@ -335,7 +324,7 @@ export function InspectorPanel() {
                     : 'Type a time, or drag sideways (Ctrl for small steps)'
                 }
                 className={cn(
-                  'text-[10px] text-muted-foreground select-none',
+                  'text-[11px] text-muted-foreground select-none',
                   !isParked && 'cursor-ew-resize hover:text-playhead',
                 )}
               >
@@ -354,7 +343,7 @@ export function InspectorPanel() {
             </div>
           ))}
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-[10px] text-muted-foreground">Length</span>
+            <span className="text-[11px] text-muted-foreground">Length</span>
             <div className="font-timecode flex h-7 items-center rounded-md border border-border bg-surface-recessed px-2 text-[11px] text-foreground/85">
               {isParked || line._untimed ? '—' : fmtSeconds(durationMs)}
             </div>
@@ -395,13 +384,13 @@ export function InspectorPanel() {
                 type="button"
                 disabled={isParked}
                 onClick={() => handleNudge(step)}
-                className="font-timecode h-6 rounded border border-border bg-surface-recessed text-[10px] font-medium text-foreground/85 transition-colors hover:border-playhead/50 hover:bg-accent hover:text-white disabled:opacity-40"
+                className="font-timecode h-6 rounded border border-border bg-surface-recessed text-[11px] font-medium text-foreground/85 transition-colors hover:border-playhead/50 hover:bg-accent hover:text-white disabled:opacity-40"
               >
                 {`${step > 0 ? '+' : '−'}${Math.abs(step) / 1000}`}
               </button>
             ))}
           </div>
-          <div className="flex justify-between text-[10px] text-muted-foreground">
+          <div className="flex justify-between text-[11px] text-muted-foreground">
             <span>Earlier</span>
             <span>Later</span>
           </div>
@@ -417,7 +406,7 @@ export function InspectorPanel() {
               type="button"
               onClick={() => setRole([selectedLineIdx, selectedLineIdx], null)}
               className={cn(
-                'rounded px-2 py-1 text-[11px] font-medium transition-colors',
+                'h-6 rounded px-2 text-[11px] font-medium transition-colors',
                 line.role !== 'bg'
                   ? 'bg-track-lead/25 text-white ring-1 ring-track-lead/60'
                   : 'text-muted-foreground hover:text-foreground',
@@ -429,7 +418,7 @@ export function InspectorPanel() {
               type="button"
               onClick={() => setRole([selectedLineIdx, selectedLineIdx], 'bg')}
               className={cn(
-                'rounded px-2 py-1 text-[11px] font-medium transition-colors',
+                'h-6 rounded px-2 text-[11px] font-medium transition-colors',
                 line.role === 'bg'
                   ? 'bg-track-bg/25 text-white ring-1 ring-track-bg/60'
                   : 'text-muted-foreground hover:text-foreground',
@@ -459,7 +448,7 @@ export function InspectorPanel() {
                 )}
                 {hasExplicitBreathGap ? 'Remove pause' : 'Add pause'}
               </span>
-              <span className="font-timecode text-[10px] text-muted-foreground">
+              <span className="font-timecode text-[11px] text-muted-foreground">
                 {hasExplicitBreathGap ? fmtSeconds(currentBreathGapMs) : 'None'}
               </span>
             </Button>
@@ -476,7 +465,7 @@ export function InspectorPanel() {
                         { label: 'Change pause after word' },
                       )
                     }
-                    className="font-timecode h-6 rounded border border-border bg-surface-recessed text-[10px] text-muted-foreground transition-colors hover:border-playhead/50 hover:text-foreground"
+                    className="font-timecode h-6 rounded border border-border bg-surface-recessed text-[11px] text-muted-foreground transition-colors hover:border-playhead/50 hover:text-foreground"
                   >
                     {fmtSeconds(gap)}
                   </button>
@@ -498,7 +487,7 @@ export function InspectorPanel() {
                 )}
                 {isParked ? 'Place word here' : 'Unplace word'}
               </span>
-              <span className="font-timecode text-[10px] text-muted-foreground">
+              <span className="font-timecode text-[11px] text-muted-foreground">
                 {isParked ? 'No time yet' : ''}
               </span>
             </Button>

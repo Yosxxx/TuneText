@@ -11,8 +11,6 @@ import {
   Disc3,
   Pause,
   Play,
-  RotateCcw,
-  RotateCw,
   SkipBack,
   SkipForward,
   Subtitles,
@@ -592,6 +590,12 @@ export function ProgramPanel() {
         return
       }
 
+      if (pb.stopAtMs !== null && nextMs >= pb.stopAtMs) {
+        pb.setClockMsPassive(pb.stopAtMs)
+        pb.setIsPlaying(false)
+        return
+      }
+
       if (durationMs > 0 && nextMs >= durationMs) {
         pb.setClockMsPassive(durationMs)
         pb.setIsPlaying(false)
@@ -786,7 +790,7 @@ export function ProgramPanel() {
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#141414] p-3"
       >
         <div
-          className="relative flex size-full items-center justify-center overflow-hidden rounded bg-[#1A1A1A] shadow-2xl"
+          className="preview-stage relative flex size-full items-center justify-center overflow-hidden rounded bg-[#1A1A1A] shadow-2xl"
         >
           {/* Video OR Audio-Only Studio Backdrop */}
           {isVideo && mediaSrc ? (
@@ -847,7 +851,10 @@ export function ProgramPanel() {
               </div>
 
               {/* Centered Sharp Cover Card */}
-              <div className="relative z-10 flex -translate-y-4 flex-col items-center gap-2.5 px-4 text-center">
+              <div
+                data-lyrics={karaokePreview && lines.length > 0}
+                className="preview-card relative z-10 flex -translate-y-4 flex-col items-center gap-2.5 px-4 text-center"
+              >
                 {coverSrc && !coverError ? (
                   <img
                     src={coverSrc}
@@ -1028,14 +1035,14 @@ export function ProgramPanel() {
           </div>
           <div
             ref={scrubTipRef}
-            className="font-timecode pointer-events-none absolute -top-6 z-20 hidden -translate-x-1/2 rounded border border-border bg-popover px-1.5 py-0.5 text-[10px] text-popover-foreground shadow-md"
+            className="font-timecode pointer-events-none absolute -top-6 z-20 hidden -translate-x-1/2 rounded border border-border bg-popover px-1.5 py-0.5 text-[11px] text-popover-foreground shadow-md"
           />
         </div>
       </div>
 
       {/* Transport Bar */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 bg-card px-2.5 pb-0.5">
-        <div className="w-16" />
+        <div className="w-24" />
 
         {/* Center: Play / Step Controls */}
         <div className="flex items-center gap-0.5">
@@ -1056,8 +1063,10 @@ export function ProgramPanel() {
               logAction('program', 'seekBack2s', { ms: target })
             }}
             title="Back 2 seconds"
+            aria-label="Back 2 seconds"
+            className="font-timecode w-auto px-1 text-[11px]"
           >
-            <RotateCcw className="size-3" />
+            −2 s
           </Button>
           <Button
             variant="default"
@@ -1080,8 +1089,10 @@ export function ProgramPanel() {
               logAction('program', 'seekFwd2s', { ms: target })
             }}
             title="Forward 2 seconds"
+            aria-label="Forward 2 seconds"
+            className="font-timecode w-auto px-1 text-[11px]"
           >
-            <RotateCw className="size-3" />
+            +2 s
           </Button>
           <Button
             variant="ghost"
@@ -1094,15 +1105,14 @@ export function ProgramPanel() {
         </div>
 
         <Button
-          variant={karaokePreview ? 'secondary' : 'ghost'}
+          variant={karaokePreview ? 'secondary' : 'outline'}
           size="xs"
-          className="w-16"
-          aria-pressed={karaokePreview}
+          className="w-24"
           onClick={toggleKaraokePreview}
           title="Show or hide the lyrics here (K)"
         >
           <Subtitles className={cn('size-3', karaokePreview && 'text-playhead')} />
-          Lyrics
+          {karaokePreview ? 'Hide lyrics' : 'Show lyrics'}
         </Button>
       </div>
     </div>

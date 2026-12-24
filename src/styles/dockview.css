@@ -23,7 +23,7 @@
   --dv-activegroup-visiblepanel-tab-color: #F2F2F2;
   --dv-activegroup-hiddenpanel-tab-color: #9A9A9A;
   --dv-inactivegroup-visiblepanel-tab-color: #D4D4D4;
-  --dv-inactivegroup-hiddenpanel-tab-color: #7A7A7A;
+  --dv-inactivegroup-hiddenpanel-tab-color: #9A9A9A;
 
   /* Crisp 1px Splitters & Borders */
   --dv-separator-border: var(--border);

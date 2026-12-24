@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   AlertTriangle,
+  BookOpen,
+  Check,
   CheckCircle2,
   CircleDot,
   Clock,
@@ -17,7 +19,6 @@ import {
   Minimize2,
   Minus,
   Redo2,
-  RotateCcw,
   Save,
   Sparkles,
   MicVocal,
@@ -27,6 +28,7 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -41,6 +43,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { RenameInput } from '@/components/workspace/RenameInput'
 import { AI_STATUS_LABEL, getAiStatus } from '@/lib/aiStatus'
 import { separateBackgroundVocals } from '@/lib/backgroundVocals'
 import { EXPORT_ITEMS, requestExport } from '@/lib/exportLyrics'
@@ -48,6 +51,7 @@ import { leaveProject } from '@/lib/leaveProject'
 import { isTimed } from '@/lib/steps'
 import { isTauriRuntime } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { problemClass } from '@/lib/problemStyle'
 import { PANEL_META, REQUIRED_PANELS } from '@/lib/workspaceLayout'
 import { useEditorStore } from '@/store/editorStore'
 import { useJobsStore } from '@/store/jobsStore'
@@ -91,6 +95,13 @@ export function Titlebar() {
   const jumpToIssue = useEditorStore((s) => s.jumpToIssue)
 
   const aiStatus = useJobsStore((s) => getAiStatus(s.engineStatus, s.jobs))
+
+  const [renaming, setRenaming] = useState(false)
+  const updateMeta = useProjectStore((s) => s.updateMeta)
+  const songTitle = activeBundle?.project.meta.title || activeBundle?.project.name || ''
+  const openPanels = useUiStore((s) => s.panels.open)
+  const setGuideOpen = useUiStore((s) => s.setGuideOpen)
+  const hasError = useEditorStore((s) => s.issues.some((i) => i.severity === 'error'))
 
   const [isMaximized, setIsMaximized] = useState(false)
   const tauri = isTauriRuntime()
@@ -146,7 +157,7 @@ export function Titlebar() {
     <DropdownMenuItem key={item.format} onClick={() => void requestExport(item.format)}>
       <span className="flex flex-col">
         <span>{item.label}</span>
-        <span className="text-[10px] text-muted-foreground">{item.hint}</span>
+        <span className="text-[11px] text-muted-foreground">{item.hint}</span>
       </span>
     </DropdownMenuItem>
   ))
@@ -352,14 +363,17 @@ export function Titlebar() {
                     disabled={view !== 'workspace'}
                     onClick={() => focusPanel(panelId)}
                   >
-                    <LayoutGrid />
+                    {openPanels.includes(panelId) ? <Check /> : <span className="size-3.5" />}
                     {PANEL_META[panelId].title}
+                    {!openPanels.includes(panelId) && view === 'workspace' && (
+                      <DropdownMenuShortcut>closed</DropdownMenuShortcut>
+                    )}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem disabled={view !== 'workspace'} onClick={resetLayout}>
-                <RotateCcw />
+                <LayoutGrid />
                 Reset layout
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -369,6 +383,10 @@ export function Titlebar() {
           <DropdownMenu>
             <DropdownMenuTrigger className={menuTriggerClass}>Help</DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="min-w-52 w-max">
+              <DropdownMenuItem onClick={() => setGuideOpen(true)}>
+                <BookOpen />
+                User guide
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>
                 <Keyboard />
                 Keyboard shortcuts
@@ -385,16 +403,59 @@ export function Titlebar() {
             </DropdownMenuContent>
           </DropdownMenu>
         </nav>
+
+        {view === 'workspace' && (
+          <div className="ml-1 flex items-center border-l border-border pl-1">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              disabled={!canUndo}
+              onClick={() => undo()}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+            >
+              <Undo2 />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              disabled={!canRedo}
+              onClick={() => redo()}
+              title="Redo (Ctrl+Shift+Z)"
+              aria-label="Redo"
+            >
+              <Redo2 />
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Center: Active Project Pill + Save State (non-interactive drag spacers around it) */}
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-3">
         <div data-tauri-drag-region className="h-9 min-w-4 flex-1" />
         {view === 'workspace' && activeBundle ? (
-          <div className="flex max-w-full shrink-0 items-center gap-2 rounded-md border border-border bg-surface-recessed px-2.5 py-0.5">
-            <span className="truncate text-[11px] font-medium text-foreground">
-              {activeBundle.project.meta.title || activeBundle.project.name}
-            </span>
+          <div className="flex max-w-full shrink-0 items-center gap-2 rounded-md border border-border bg-surface-recessed px-1.5">
+            {renaming ? (
+              <RenameInput
+                value={songTitle}
+                label="Song title"
+                onDone={(name) => {
+                  setRenaming(false)
+                  if (name) updateMeta({ title: name })
+                }}
+                className="h-6 w-56 text-[11px]"
+              />
+            ) : (
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => setRenaming(true)}
+                title="Click to change the title"
+                className="h-6 truncate rounded px-1 text-[11px] font-medium text-foreground hover:bg-accent"
+              >
+                {songTitle}
+              </button>
+            )}
             {activeBundle.project.meta.artist && (
               <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
                 — {activeBundle.project.meta.artist}
@@ -405,7 +466,7 @@ export function Titlebar() {
               type="button"
               onClick={() => void saveActiveProject('manual')}
               className={cn(
-                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors',
+                'inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium transition-colors',
                 dirty
                   ? 'bg-status-warn/15 text-status-warn hover:bg-status-warn/25'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -425,7 +486,7 @@ export function Titlebar() {
                 <button
                   type="button"
                   onClick={() => jumpToIssue(1)}
-                  className="inline-flex items-center gap-1 rounded bg-status-warn/15 px-1.5 py-0.5 text-[10px] font-medium text-status-warn transition-colors hover:bg-status-warn/25"
+                  className={problemClass(hasError)}
                   title="Go to the next timing problem (N)"
                 >
                   <AlertTriangle className="size-2.5" />
@@ -437,7 +498,7 @@ export function Titlebar() {
         ) : (
           <span
             data-tauri-drag-region
-            className="shrink-0 text-[11px] font-medium tracking-wide text-muted-foreground/70"
+            className="shrink-0 text-[11px] font-medium tracking-wide text-muted-foreground"
           >
             Time song lyrics, word by word
           </span>
@@ -471,7 +532,7 @@ export function Titlebar() {
         <button
           type="button"
           onClick={() => setEngineSetupOpen(true)}
-          className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2 py-0.5 text-[10px] font-medium text-foreground/85 transition-colors hover:border-playhead/50 hover:text-foreground"
+          className="flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2 text-[11px] font-medium text-foreground/85 transition-colors hover:border-playhead/50 hover:text-foreground"
         >
           <span
             className={cn(

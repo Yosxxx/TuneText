@@ -133,7 +133,7 @@ function SongSource({ projectId }: { projectId: string }) {
     return (
       <div className={card}>
         <span className="text-xs font-medium text-foreground">Links need the AI setup</span>
-        <p className="text-[10px] leading-relaxed text-muted-foreground">
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
           You do this once. Your song downloads by itself when it is done.
         </p>
         {setup ? (
@@ -247,7 +247,7 @@ function Step({
       >
         <span
           className={cn(
-            'flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold',
+            'flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold',
             done
               ? 'border-track-word/40 bg-track-word/15 text-track-word'
               : open
@@ -539,7 +539,7 @@ function Finished({ onTimeAgain }: { onTimeAgain: () => void }) {
             <DropdownMenuItem key={item.format} onClick={() => void requestExport(item.format)}>
               <span className="flex flex-col">
                 <span>{item.label}</span>
-                <span className="text-[10px] text-muted-foreground">{item.hint}</span>
+                <span className="text-[11px] text-muted-foreground">{item.hint}</span>
               </span>
             </DropdownMenuItem>
           ))}

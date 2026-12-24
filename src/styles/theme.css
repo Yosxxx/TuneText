@@ -17,7 +17,7 @@
   --surface-elevated: #262626;                  /* Hover / Raised Headers */
 
   /* Interactive Accents */
-  --primary: oklch(0.62 0.19 258);              /* #3B82F6 Electric Studio Blue */
+  --primary: #2563EB;                           /* White text on it stays readable (5.2 : 1) */
   --primary-foreground: oklch(0.985 0 0);
   --secondary: #282828;                         /* Subtle Controls */
   --secondary-foreground: #E4E4E4;
@@ -43,7 +43,7 @@
   --wave-audio: #38BDF8;
   --wave-vocals: #34D399;
   --status-warn: #F59E0B;
-  --status-err: #F43F5E;
+  --status-err: #FB7185;
   --playhead: #60A5FA;
   --timecode: #60A5FA;
 
@@ -118,6 +118,43 @@
     font-size: 13px;
     line-height: 1.4;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* One mark for everything that has the keyboard focus. Not in a layer, so it wins over outline-none. */
+:is(
+    button,
+    a[href],
+    [role='button'],
+    [role='tab'],
+    [role='slider'],
+    [data-line],
+    input[type='range'],
+    .dv-tab
+  ):focus-visible {
+  outline: 2px solid var(--playhead);
+  outline-offset: -2px;
+}
+
+/* In a small Preview the words need the room of the cover. */
+.preview-stage {
+  container-type: size;
+}
+
+@container (max-height: 300px) {
+  .preview-card[data-lyrics='true'] {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
