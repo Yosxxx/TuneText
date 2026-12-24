@@ -40,7 +40,7 @@ While AI works, the lyrics are locked so nothing gets overwritten. You can still
 
 ## Fix the timing
 
-Three tools do everything on the timeline:
+Three tools above the timeline do everything:
 
 | Tool | Key | What it does |
 | --- | --- | --- |
@@ -100,6 +100,8 @@ If you export while words are unplaced, TuneText asks first. You can go to them,
 | **.md** | The song title, then each line with its start and end. Easy to read |
 | **.txt** | Only the words |
 
+After an export, **Show in folder** opens the place where the file is.
+
 If lyrics, lines or words have no real times yet, TuneText asks before it exports. You can time them first, or export guessed times on purpose. **Words only (.txt)** never needs times. The title, artist, album and length in the file are the ones you see in the project.
 
 A line in the `.yaml` file looks like this. Times are in milliseconds, so `12400` is 12.4 seconds.
@@ -120,6 +122,8 @@ The real file puts each value on its own line, but it means the same. For all th
 | Key | What it does |
 | --- | --- |
 | Space | Play or pause |
+| ↑ / ↓ | Previous or next line |
+| Ctrl+← / Ctrl+→ | Previous or next word |
 | T | Start the word here |
 | P | Play only the selected word or line |
 | N | Next timing problem |
@@ -127,6 +131,10 @@ The real file puts each value on its own line, but it means the same. For all th
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+S | Save |
 | ? | Show every key |
+
+## Change the name of a song
+
+Click the title at the top of the window and type a new one. On the home screen, point at a project and click the pencil.
 
 ## Saving
 
@@ -144,6 +152,6 @@ TuneText saves by itself a moment after each change. The top of the window shows
 - **A YouTube download fails.** YouTube sometimes blocks downloads. Use a song file from your computer instead.
 - **A damaged project file.** TuneText opens the last good version by itself and tells you. The damaged file stays in the project folder with `.damaged` at the end of its name.
 - **You lost something.** Open **File > Save history** and restore an earlier version.
-- **The panels are a mess.** Choose **Window > Reset layout**.
+- **A panel is gone.** Choose it in the **Window** menu, and it comes back in its place. **Window > Reset layout** puts everything back.
 
 Your projects are in `Documents\TuneText Projects`. Songs you pick from your computer stay where they are. AI runs on your computer, so your songs are not uploaded anywhere.

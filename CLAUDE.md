@@ -53,6 +53,8 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
 - `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
 - `src/lib/handTiming.ts`: timing by hand. `src/lib/editPanel.ts`: when the Edit panel comes to the front
+- `src/lib/errors.ts`: turns every error into a plain sentence (`explainError`)
+- `src/lib/guide.ts` + `UserGuideDialog`: show `docs/USER_GUIDE.md` inside the app, so keep that file simple Markdown
 - `src/lib/lineActions.ts`: edits shared by the Edit panel, menus and keys (set start here, split, delete, who sings)
 - `src/components/workspace/CommitInput.tsx`: text box that applies once, on Enter or on leaving it
 - `src/lib/tauri.ts`: every backend call
@@ -84,6 +86,11 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - Link downloads need the AI setup. A link waits in `src/lib/pendingLinks.ts` until its song has arrived, so it survives a restart and starts again by itself. After a failed or cancelled download only the user starts it again.
 - After a project is created no window may open by itself. The Steps panel guides, one question at a time, and never blocks other panels. **Let AI do it** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.
 - Whether the timing is done is worked out from the lyrics (`isTimed` in `steps.ts`), so Undo changes it too. `project.synced` is only written on save, and lets a finished song keep one word unplaced.
+- Errors on screen go through `explainError`. The original text goes to the log only.
+- The three tools are buttons in the timeline bar, there is no Tools panel. A closed panel opens again in its own place (`findPanelPlace`), and `sizesByPanels` keeps the sizes.
+- Space belongs to the song, also after a click on a button. Only after Tab does it press the focused button. Open menus get all keys (`isMenuOpen` counts only visible ones).
+- Text is 11 px or more with at least 4.5 : 1 contrast (no faded `text-muted-foreground/70`), buttons are 24 px or more. White text goes on `--primary`, blue text uses `text-playhead`.
+- `playSpan` plays one line or word through the normal player, so the marker and words follow.
 - Be honest about files: ask before exporting made-up times (`findMissingTimes`), never draw a wave that is not from the song, and say what was left out of a file. A file that can't be read or has no lyrics must not change anything.
 - Song details in an exported file come from the project, not from `doc.metadata`.
 - `extract_tags` refuses files without sound. Tests need a real one: `tags::write_test_wav`.
