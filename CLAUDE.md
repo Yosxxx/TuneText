@@ -53,6 +53,7 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
 - `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
 - `src/lib/handTiming.ts`: timing by hand. `src/lib/editPanel.ts`: when the Edit panel comes to the front
+- `src/components/workspace/useVisibleRows.ts` + `src/lib/visibleRows.ts`: the Lyrics panel builds only the lines that can be seen
 - `src/lib/errors.ts`: turns every error into a plain sentence (`explainError`)
 - `src/lib/guide.ts` + `UserGuideDialog`: show `docs/USER_GUIDE.md` inside the app, so keep that file simple Markdown
 - `src/lib/lineActions.ts`: edits shared by the Edit panel, menus and keys (set start here, split, delete, who sings)
@@ -91,6 +92,10 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - Space belongs to the song, also after a click on a button. Only after Tab does it press the focused button. Open menus get all keys (`isMenuOpen` counts only visible ones).
 - Text is 11 px or more with at least 4.5 : 1 contrast (no faded `text-muted-foreground/70`), buttons are 24 px or more. White text goes on `--primary`, blue text uses `text-playhead`.
 - `playSpan` plays one line or word through the normal player, so the marker and words follow.
+- Speed must not depend on the number of lines. A line outside the view is not in the page: reach it with `scrollToRow`, never with `querySelector`. The jump may only move the focus between lines.
+- Songs over `UNPACK_UP_TO_MS` play from the file and are unpacked only for Vocals or Both.
+- The lowest zoom depends on the song and the window (`lowestZoom`). What is drawn as one block cannot be grabbed (`wordsAreOneBlock` is used for drawing and clicking).
+- `openProject` ignores an answer when another project was opened since (`openingId`).
 - Be honest about files: ask before exporting made-up times (`findMissingTimes`), never draw a wave that is not from the song, and say what was left out of a file. A file that can't be read or has no lyrics must not change anything.
 - Song details in an exported file come from the project, not from `doc.metadata`.
 - `extract_tags` refuses files without sound. Tests need a real one: `tags::write_test_wav`.

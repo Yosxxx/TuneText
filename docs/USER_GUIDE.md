@@ -50,6 +50,7 @@ Three tools above the timeline do everything:
 
 - **Timing problems** are shown at the bottom and in the Lyrics panel. Press **N** to go to the next one. The **Edit** panel suggests a fix.
 - **Only a few lines are wrong?** Click the first, hold **Shift** and click the last, then choose **Time these lines again**.
+- **See the whole song:** click **Whole song** above the timeline. It works for songs of any length. Zoomed out that far, words are one block: zoom in to move them.
 - **Type an exact time:** select a line or word and type its **Start** or **End** in the Edit panel, such as `28.5` or `0:28.5`, then press Enter. A new start moves a line with all its words. Esc puts the old value back.
 - **Set start here** starts the word at the current position in the song. If you right-click a word on the timeline, it starts where you clicked.
 - **Split at a word:** right-click the word in the Lyrics panel and choose **Split line before this word**.
@@ -131,6 +132,10 @@ The real file puts each value on its own line, but it means the same. For all th
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+S | Save |
 | ? | Show every key |
+
+## Long songs
+
+Songs of any length and thousands of lines work. A song longer than 10 minutes plays straight from its file. When you choose **Vocals** or **Both** for such a song, they need a few seconds to load.
 
 ## Change the name of a song
 
