@@ -16,7 +16,7 @@ In a TuneText `.yaml` file:
 - Every word has both `start_ms` and `end_ms`. A word ends where the next one starts, unless there is a pause after it. The last word ends with its line.
 - Times are whole milliseconds from the start of the song.
 - Background vocals have `role: bg`. Main vocals have no `role`.
-- `_parked` never appears. TuneText asks before it estimates a time for a word that has none.
+- `_parked` and `_untimed` never appear. TuneText asks before it estimates a time for a word that has none.
 
 ```yaml
 version: '1.0'

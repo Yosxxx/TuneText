@@ -30,8 +30,9 @@ Never show model names, GPU/VRAM/CUDA, stems, ports or library names. Quality is
 | --- | --- |
 | Preview, Edit, Steps | panel ids `program`, `inspector`, `sync` |
 | Time the lyrics, Let AI do it | sync. Never show the word "sync" |
-| Do it myself | hand timing with T (`handTimingId`) |
+| Do it myself, Go on myself | hand timing with T (`handTimingId`) |
 | Unplaced word | `_parked` |
+| Not timed | `_untimed` line |
 | Pause after word | word with an explicit `end_ms` before the next word ("breath gap") |
 | Set start here | stamp |
 | Background vocal | `role: "bg"` |
@@ -50,6 +51,7 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/lib/projectStorage.ts`: texts kept per project across restarts (`pendingLinks.ts`, `lyricsDrafts.ts`)
 - `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
 - `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
+- `src/lib/handTiming.ts`: timing by hand. `src/lib/editPanel.ts`: when the Edit panel comes to the front
 - `src/lib/lineActions.ts`: edits shared by the Edit panel, menus and keys (set start here, split, delete, who sings)
 - `src/components/workspace/CommitInput.tsx`: text box that applies once, on Enter or on leaving it
 - `src/lib/tauri.ts`: every backend call
@@ -80,7 +82,10 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `previewTransaction` does nothing without `beginTransaction`, so a cancelled drag stays cancelled.
 - Link downloads need the AI setup. A link waits in `src/lib/pendingLinks.ts` until its song has arrived, so it survives a restart and starts again by itself. After a failed or cancelled download only the user starts it again.
 - After a project is created no window may open by itself. The Steps panel guides, one question at a time, and never blocks other panels. **Let AI do it** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.
-- Timing counts as done when `project.synced` is set and every line with text has words.
+- Whether the timing is done is worked out from the lyrics (`isTimed` in `steps.ts`), so Undo changes it too. `project.synced` is only written on save, and lets a finished song keep one word unplaced.
+- Never invent times. Plain lyrics get `_untimed` lines (saved, never exported, shown as "Not timed"), fixing their text leaves them without words, and in timing by hand a word stays `_parked` until T was pressed for it.
+- While timing by hand, T starts a stopped song and Ctrl+Z also rewinds (`undoTap`).
+- Clicking a word or a problem brings the Edit panel to the front with `revealPanel`, which never opens a closed panel. Not while timing by hand.
 - A finished download must not replace lyrics the user edited meanwhile.
 - AI installs only into `%LOCALAPPDATA%\TuneText\engine`, only when the user clicks "Set up AI". It is a multi-gigabyte download: never start it yourself.
 - Old projects still open. Their styling settings are ignored.

@@ -9,10 +9,12 @@ Click **New project** and choose a song or video from your computer, or paste a 
 1. **Add the song.** Already done if you chose one. A YouTube song shows its progress here.
 2. **Add the lyrics.** Find them online, paste or type them, or open a file. You add the words. AI only times them, it doesn't write them.
 3. **Who times the lyrics?**
-   - **Let AI do it:** it listens to the song and times every word. Check the language first. The first time, AI needs a download of several gigabytes. TuneText asks before it starts.
-   - **Do it myself:** press **Space** to play, then **T** each time a word starts.
+   - **Let AI do it:** it listens to the song and times every word. Check the language first. The first time, AI needs a one-time setup that downloads about 3 GB. TuneText asks before it starts.
+   - **Do it myself:** press **Space** to play, then **T** each time a word starts. Wrong tap? **Ctrl+Z** takes it back and rewinds the song a little. You can stop at any time: **Go on myself** continues at the first word without a time.
 
-Then play the song and check. The word being sung lights up in the **Preview**. Click any word that is off to fix it, and click **Export** when you are happy.
+Lines say **Not timed** until AI or you have timed them.
+
+Then play the song and check. The word being sung lights up in the **Preview**. Click any word that is off: the **Edit** panel opens with the tools to fix it. Click **Export** when you are happy.
 
 The steps only guide you. You can ignore them and use the other panels in any order. YouTube links also need the AI download, so a link you add before that waits and then downloads by itself.
 
