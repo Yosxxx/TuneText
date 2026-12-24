@@ -225,6 +225,7 @@ function loadBundleAudio(bundle: ProjectBundle, port: number): void {
       hasVocals ? mediaUrl(port, project.id, 'vocals') : null,
     )
   } else {
+      project.media.duration_ms,
     void soundEngine.loadStems(null, null)
   }
 }
@@ -687,7 +688,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
         if (port > 0 && updated.media && !updated.media.missing) {
           const mixUrl = mediaUrl(port, updated.id, 'media')
-          void soundEngine.loadStems(mixUrl, null)
+          void soundEngine.loadStems(mixUrl, null, durationMs)
         }
 
         set((s) => ({

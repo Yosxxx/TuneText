@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { toast } from 'sonner'
 import { soundEngine } from '@/engine/audio/soundEngine'
 import { logAction } from '@/lib/logger'
 
@@ -128,6 +129,9 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
 
   setStemMode: (mode) => {
     soundEngine.setStemMode(mode)
+    if (soundEngine.isUnpackingLongSong()) {
+      toast.info('Loading the vocals of this long song. You hear the whole song until then.')
+    }
     if (get().stemMode !== mode) {
       logAction('playback', 'setStemMode', { mode })
     }

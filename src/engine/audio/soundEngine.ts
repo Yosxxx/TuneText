@@ -9,6 +9,11 @@ interface ActiveSourceEntry {
 
 const PRE_ROLL_SEC = 0.015
 const SCRUB_COOLDOWN_MS = 45
+/**
+ * Unpacked, an hour of music takes more than half a gigabyte. A song longer than this plays from
+ * its file, and is only unpacked when the user wants to hear the vocals.
+ */
+export const UNPACK_UP_TO_MS = 10 * 60 * 1000
 
 function getAudioContextConstructor(): typeof AudioContext | null {
   if (typeof window === 'undefined') return null
@@ -40,6 +45,7 @@ export class SoundEngine {
   private mixBuffer: AudioBuffer | null = null
   private vocalsBuffer: AudioBuffer | null = null
   private stemMode: StemMode = 'mix'
+  private longSong: { mixUrl: string | null; vocalsUrl: string | null } | null = null
 
   private loadToken = 0
   private fetchController: AbortController | null = null
@@ -99,6 +105,11 @@ export class SoundEngine {
     }
   }
 
+  /** The vocals of a long song were asked for, but cannot be heard yet. */
+  isUnpackingLongSong(): boolean {
+    return this.longSong !== null && this.stemMode !== 'mix' && !this.isActiveForStem(this.stemMode)
+  }
+
   isReady(stem: AudioStemKind): boolean {
     return stem === 'mix' ? this.mixBuffer !== null : this.vocalsBuffer !== null
   }
@@ -116,7 +127,20 @@ export class SoundEngine {
     }
   }
 
-  async loadStems(mixUrl: string | null, vocalsUrl: string | null): Promise<void> {
+  async loadStems(
+    mixUrl: string | null,
+    vocalsUrl: string | null,
+    durationMs = 0,
+  ): Promise<void> {
+    this.longSong = durationMs > UNPACK_UP_TO_MS ? { mixUrl, vocalsUrl } : null
+    if (this.longSong && this.stemMode === 'mix') {
+      await this.unpack(null, null)
+      return
+    }
+    await this.unpack(mixUrl, vocalsUrl)
+  }
+
+  private async unpack(mixUrl: string | null, vocalsUrl: string | null): Promise<void> {
     const token = ++this.loadToken
     if (this.fetchController) {
       this.fetchController.abort()
@@ -167,7 +191,12 @@ export class SoundEngine {
   }
 
   setStemMode(mode: StemMode): void {
+    const before = this.stemMode
     this.stemMode = mode
+    if (this.longSong && (before === 'mix') !== (mode === 'mix')) {
+      const { mixUrl, vocalsUrl } = this.longSong
+      void (mode === 'mix' ? this.unpack(null, null) : this.unpack(mixUrl, vocalsUrl))
+    }
     if (!this.ctx || !this.mixGain || !this.vocalsGain) return
 
     const { mix, vocals } = getStemGains(mode)
