@@ -112,11 +112,21 @@ The real file puts each value on its own line, but it means the same. For all th
 | Ctrl+S | Save |
 | ? | Show every key |
 
+## Saving
+
+TuneText saves by itself a moment after each change. The top of the window shows **Saved**, **Unsaved** or **Not saved**. You can still press Ctrl+S whenever you like.
+
+- **Not saved** means the last changes could not be written, for example because the disk is full. TuneText keeps trying. If you leave the project in the meantime, it asks first instead of losing your work.
+- **File > Save history** has earlier versions of your lyrics. After you restore one, Undo brings back what you had.
+- Lyrics you typed in **Add lyrics** but did not add yet stay there, even after a restart.
+- If you close TuneText while a song downloads, the download starts again next time.
+
 ## If something goes wrong
 
 - **"Song file not found".** The song was moved or renamed. Choose **File > Choose song file** and show TuneText where it is.
 - **AI isn't set up.** Click **AI needs setup** at the top right.
 - **A YouTube download fails.** YouTube sometimes blocks downloads. Use a song file from your computer instead.
+- **A damaged project file.** TuneText opens the last good version by itself and tells you. The damaged file stays in the project folder with `.damaged` at the end of its name.
 - **You lost something.** Open **File > Save history** and restore an earlier version.
 - **The panels are a mess.** Choose **Window > Reset layout**.
 

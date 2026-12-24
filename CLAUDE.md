@@ -46,12 +46,14 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/lib/syncController.ts`: the only place that starts syncs and reacts to finished jobs
 - `src/lib/steps.ts`: which of the three steps (song, lyrics, timing) is done and which is next. Shown by `StepsPanel`
 - `src/lib/exportLyrics.ts`: the only place that exports
+- `src/lib/leaveProject.ts`: the only way out of a project (home, new project, closing the window). `src/lib/autosave.ts`: saves after changes
+- `src/lib/projectStorage.ts`: texts kept per project across restarts (`pendingLinks.ts`, `lyricsDrafts.ts`)
 - `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
 - `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
 - `src/lib/tauri.ts`: every backend call
 - `src/engine/timeline/`: canvas timeline. `src/engine/audio/`: Web Audio
 - `src-tauri/src/core/lyricsfile.rs`: YAML/LRC/TXT parsing and YAML/MD/TXT export
-- `src-tauri/src/core/projects.rs`: project files. `commands/`: Tauri commands. `worker/`: AI install and process
+- `src-tauri/src/core/safe_file.rs`: writes that cannot leave a half file. `src-tauri/src/core/projects.rs`: project files. `commands/`: Tauri commands. `worker/`: AI install and process
 - `public/logo.svg`: the only logo. After changing it, run `npx tauri icon public/logo.svg -o <temp folder>` and copy the four files used in `src-tauri/icons/`
 - `worker/`: Python (vocal separation, alignment, link download)
 
@@ -63,7 +65,13 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `_shares_line` (`previous`/`next`) marks a background part split from a main line, so LRCLIB export can rejoin it. It is saved but never exported.
 - Saving keeps unplaced words as they are. Only export may estimate their times, in the file only, after asking.
 - During a sync the lyrics are locked: every edit path in `editorStore` refuses, and saves are skipped. Playback still works. The result goes in through `replaceDoc`, so Undo restores the old timing.
-- Link downloads need the AI setup. A link added before that waits in `src/lib/pendingLinks.ts`, survives a restart, and starts when the setup is done.
+- Never lose work: a failed save must keep the project open (`leaveBlocked` asks what to do). `saveActiveProject` resolves to false when it failed. There is no autosave setting.
+- Write project files only with `safe_file::write`, and only while holding `lock_writes()`. Change details with `update_project`, never by writing back a `Project` that was read earlier.
+- Autosaves replace each other in the save history, so versions stay about 5 minutes apart. Other versions are never dropped.
+- Opening a damaged project repairs it and reports that in `ProjectBundle.recovered`.
+- Deleting a project stops its jobs first, and its id is not used again until the app restarts.
+- `previewTransaction` does nothing without `beginTransaction`, so a cancelled drag stays cancelled.
+- Link downloads need the AI setup. A link waits in `src/lib/pendingLinks.ts` until its song has arrived, so it survives a restart and starts again by itself. After a failed or cancelled download only the user starts it again.
 - After a project is created no window may open by itself. The Steps panel guides, one question at a time, and never blocks other panels. **Let AI do it** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.
 - Timing counts as done when `project.synced` is set and every line with text has words.
 - A finished download must not replace lyrics the user edited meanwhile.
