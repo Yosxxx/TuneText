@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { useVisibleRows } from '@/components/workspace/useVisibleRows'
 import { addLine, getWordEffectiveEnd } from '@/lib/editOps'
 import { fmtTimeMs } from '@/lib/format'
 import type { TimingIssue } from '@/lib/issues'
@@ -130,15 +131,16 @@ export function LyricsPanel() {
     syncToClock(usePlaybackStore.getState().getClockMs())
   }, [lines, syncToClock])
 
+  // Long lyrics have thousands of lines, but only a few can be seen.
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const rows = useVisibleRows(lines.length, viewportRef)
+  const { scrollToRow } = rows
+
   // Keep the selected line in sight, and the keyboard focus on it when the list has it.
-  const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const list = listRef.current
-    if (selectedLineIdx === null || !list) return
-    const row = list.querySelector<HTMLElement>(`[data-line="${selectedLineIdx}"]`)
-    row?.scrollIntoView({ block: 'nearest' })
-    if (document.activeElement?.matches('[data-line]')) row?.focus({ preventScroll: true })
-  }, [selectedLineIdx])
+    if (selectedLineIdx === null) return
+    scrollToRow(selectedLineIdx, document.activeElement?.matches('[data-line]') ?? false)
+  }, [selectedLineIdx, scrollToRow])
 
   // Range bounds if Shift+Click range is active
   const rangeBounds = useMemo(() => {
@@ -223,6 +225,17 @@ export function LyricsPanel() {
     setEditingLineIdx(null)
     setDraftText('')
   }
+
+  // Scrolling the edited line away takes its text box away, so keep what was typed.
+  const editedLineIsGone =
+    editingLineIdx !== null && (editingLineIdx < rows.first || editingLineIdx > rows.last)
+  useEffect(() => {
+    if (editedLineIsGone && editingLineIdx !== null) commitInlineEdit(editingLineIdx)
+  })
+
+  const isBuilt = (li: number | null) => li !== null && li >= rows.first && li <= rows.last
+  /** The one line that the Tab key stops at. */
+  const tabStop = isBuilt(selectedLineIdx) ? selectedLineIdx : rows.first
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-card">
@@ -347,7 +360,7 @@ export function LyricsPanel() {
       )}
 
       {/* Line List */}
-      <ScrollArea className="flex-1">
+      <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
         {lines.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-xs text-muted-foreground">
             <span>No lyrics yet.</span>
@@ -357,8 +370,12 @@ export function LyricsPanel() {
             </Button>
           </div>
         ) : (
-          <div ref={listRef} className="divide-y divide-border-subtle">
-            {lines.map((line, li) => {
+          <div
+            className="divide-y divide-border-subtle"
+            style={{ paddingTop: rows.paddingTop, paddingBottom: rows.paddingBottom }}
+          >
+            {lines.slice(rows.first, rows.last + 1).map((line, i) => {
+              const li = rows.first + i
               const isSelected = selectedLineIdx === li
               const inRange =
                 rangeBounds !== null && li >= rangeBounds.lo && li <= rangeBounds.hi
@@ -377,10 +394,11 @@ export function LyricsPanel() {
 
               return (
                 <div
-                  key={`${li}-${line.start_ms}`}
+                  key={li}
+                  ref={rows.measureRow}
                   data-line={li}
                   // One stop for the Tab key. Up and Down then go through the lines.
-                  tabIndex={li === (selectedLineIdx ?? 0) ? 0 : -1}
+                  tabIndex={li === tabStop ? 0 : -1}
                   aria-current={isSelected}
                   onKeyDown={(e) => {
                     if (e.key !== 'Enter' || e.target !== e.currentTarget) return
