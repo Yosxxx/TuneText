@@ -50,8 +50,10 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/lib/projectStorage.ts`: texts kept per project across restarts (`pendingLinks.ts`, `lyricsDrafts.ts`)
 - `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
 - `src/lib/editOps.ts`: pure lyric edits. `issues.ts`: timing problems and quick fixes
+- `src/lib/lineActions.ts`: edits shared by the Edit panel, menus and keys (set start here, split, delete, who sings)
+- `src/components/workspace/CommitInput.tsx`: text box that applies once, on Enter or on leaving it
 - `src/lib/tauri.ts`: every backend call
-- `src/engine/timeline/`: canvas timeline. `src/engine/audio/`: Web Audio
+- `src/engine/timeline/`: canvas timeline (`snap.ts`: what a drag sticks to). `src/engine/audio/`: Web Audio
 - `src-tauri/src/core/lyricsfile.rs`: YAML/LRC/TXT parsing and YAML/MD/TXT export
 - `src-tauri/src/core/safe_file.rs`: writes that cannot leave a half file. `src-tauri/src/core/projects.rs`: project files. `commands/`: Tauri commands. `worker/`: AI install and process
 - `public/logo.svg`: the only logo. After changing it, run `npx tauri icon public/logo.svg -o <temp folder>` and copy the four files used in `src-tauri/icons/`
@@ -70,6 +72,11 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - Autosaves replace each other in the save history, so versions stay about 5 minutes apart. Other versions are never dropped.
 - Opening a damaged project repairs it and reports that in `ProjectBundle.recovered`.
 - Deleting a project stops its jobs first, and its id is not used again until the app restarts.
+- Text and times in the Edit panel apply once, never on every key: half-typed numbers damaged the words around them. Call `commitTyping()` before anything that skips the blur (save by key, leaving, timeline clicks).
+- Song times shown to users are `00:28.500` or seconds, never milliseconds. Read typed ones with `parseTimeMs`. Refuse a time outside `getEdgeRange` with a reason instead of clamping it.
+- A drag preview always starts from the lyrics at the start of the drag, never from the last preview.
+- Snap only goes the way the user drags, and never to something that moves along.
+- Splitting always cuts between two words. A quick fix is offered only when it solves the problem.
 - `previewTransaction` does nothing without `beginTransaction`, so a cancelled drag stays cancelled.
 - Link downloads need the AI setup. A link waits in `src/lib/pendingLinks.ts` until its song has arrived, so it survives a restart and starts again by itself. After a failed or cancelled download only the user starts it again.
 - After a project is created no window may open by itself. The Steps panel guides, one question at a time, and never blocks other panels. **Let AI do it** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.

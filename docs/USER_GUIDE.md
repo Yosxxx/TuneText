@@ -44,10 +44,14 @@ Three tools do everything on the timeline:
 | --- | --- | --- |
 | **Select** | V | Move a line or word, or drag its edge to change its start or end |
 | **Shift** | A | Move a line and everything after it |
-| **Split** | C | Cut a line in two |
+| **Split** | C | Cut a line in two, at the gap between words closest to where you click |
 
 - **Timing problems** are shown at the bottom and in the Lyrics panel. Press **N** to go to the next one. The **Edit** panel suggests a fix.
 - **Only a few lines are wrong?** Click the first, hold **Shift** and click the last, then choose **Time these lines again**.
+- **Type an exact time:** select a line or word and type its **Start** or **End** in the Edit panel, such as `28.5` or `0:28.5`, then press Enter. A new start moves a line with all its words. Esc puts the old value back.
+- **Set start here** starts the word at the current position in the song. If you right-click a word on the timeline, it starts where you clicked.
+- **Split at a word:** right-click the word in the Lyrics panel and choose **Split line before this word**.
+- **Several lines at once:** click the first, hold **Shift** and click the last, then right-click to delete them or mark them as background vocals.
 - **A pause between two words:** select the first word and choose **Add pause** in the Edit panel.
 - **Background vocals:** put them in brackets when you add lyrics. See below.
 
@@ -108,6 +112,7 @@ The real file puts each value on its own line, but it means the same. For all th
 | T | Start the word here |
 | P | Play only the selected word or line |
 | N | Next timing problem |
+| Delete | Take the time off the selected word, or delete the selected line |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+S | Save |
 | ? | Show every key |
