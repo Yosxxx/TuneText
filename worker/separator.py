@@ -35,7 +35,7 @@ def separate_vocals(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if on_progress:
-        on_progress(f"Separating vocals (htdemucs, {resolved_device})", 0.05, None)
+        on_progress("Finding the vocals…", 0.05, None)
 
     cmd = [
         sys.executable,
@@ -84,9 +84,9 @@ def separate_vocals(
             if m:
                 pct = min(99, max(0, int(m.group(1)))) / 100.0
                 if on_progress:
-                    on_progress(f"Separating vocals ({int(pct * 100)}%)", pct, None)
+                    on_progress("Finding the vocals…", pct, None)
             elif on_progress:
-                on_progress(f"Separating vocals (htdemucs, {resolved_device})", -1.0, line)
+                on_progress("Finding the vocals…", -1.0, line)
 
     rc = proc.wait()
     if rc != 0:
@@ -97,7 +97,7 @@ def separate_vocals(
         raise RuntimeError(f"demucs finished but expected output is missing: {vocals}")
 
     if on_progress:
-        on_progress("Vocals isolated (VRAM released)", 1.0, f"Vocals saved: {vocals.name}")
+        on_progress("Vocals found", 1.0, f"Vocals saved: {vocals.name}")
 
     return vocals
 

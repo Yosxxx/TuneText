@@ -17,44 +17,56 @@ interface ShortcutGroup {
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
-    title: 'Transport & Word Stamping',
+    title: 'Play and time words',
     items: [
-      { keys: 'Space', description: 'Play / Pause playback' },
-      { keys: 'T', description: 'Tap-stamp word start & advance (Hold ≥ 140ms to stamp start + end)' },
-      { keys: 'Shift+T', description: 'Stamp active line end at heard playhead' },
-      { keys: 'P', description: 'Audition selected word or line span' },
-      { keys: 'N / Shift+N', description: 'Jump to next / previous timing issue' },
+      { keys: 'Space', description: 'Play or pause' },
+      { keys: 'T', description: 'Start the word here, then go to the next. Hold T to set its end too' },
+      { keys: 'Shift+T', description: 'End the line here' },
+      { keys: '↑ / ↓', description: 'Previous or next line' },
+      { keys: 'Ctrl + ← / →', description: 'Previous or next word' },
+      { keys: 'P', description: 'Play the selected word or line' },
+      { keys: 'N / Shift+N', description: 'Next or previous timing problem' },
     ],
   },
   {
-    title: 'Timeline Tools & Modifiers',
+    title: 'Tools',
     items: [
-      { keys: 'V / A / B / C / H', description: 'Select · Track Forward · Ripple Trim · Razor Split · Hand Pan' },
-      { keys: 'S', description: 'Toggle magnetic snapping' },
-      { keys: 'F', description: 'Toggle Follow Playhead auto-scroll' },
-      { keys: 'K', description: 'Toggle Karaoke stage overlay' },
-      { keys: 'Ctrl+Alt+Drag', description: 'Detach / adjust explicit breath gap on word right edge' },
-      { keys: 'Ctrl+Drag', description: '0.1× fine precision drag mode' },
-      { keys: 'Alt+Drag', description: 'Temporarily bypass magnetic snapping' },
+      { keys: 'V', description: 'Select' },
+      { keys: 'A', description: 'Shift: move a line and everything after it' },
+      { keys: 'C', description: 'Split a line in two' },
+      { keys: 'S', description: 'Snap on or off' },
+      { keys: 'F', description: 'Follow playback on or off' },
+      { keys: 'K', description: 'Show or hide lyrics on the preview' },
     ],
   },
   {
-    title: 'Navigation & Nudge',
+    title: 'Move and zoom',
     items: [
-      { keys: 'J / L / ← / →', description: 'Nudge selected word or line by ±10 ms' },
-      { keys: 'Shift + J/L/←/→', description: 'Nudge selected word or line by ±50 ms' },
-      { keys: 'Alt + J/L/←/→', description: 'Seek playhead ±2 s (Shift for ±5 s)' },
+      { keys: '← / →', description: 'Move the selection 0.01 s (Shift: 0.05 s)' },
+      { keys: 'Alt + ← / →', description: 'Jump 2 seconds in the song (Shift: 5 seconds)' },
+      { keys: '+ / -', description: 'Zoom the timeline' },
+      { keys: '\\', description: 'Show the whole song' },
+      { keys: 'Ctrl + scroll', description: 'Zoom at the mouse' },
     ],
   },
   {
-    title: 'Editing & Workspace',
+    title: 'While dragging',
     items: [
-      { keys: 'Ctrl+Z / Ctrl+Shift+Z', description: 'Undo / Redo (300-step transaction history)' },
-      { keys: 'Delete / Backspace', description: 'Park selected word in Word Bank (preserves text)' },
-      { keys: 'Ctrl+K', description: 'Open Command Palette (actions, lines, issues)' },
-      { keys: 'Ctrl+S', description: 'Save project & record SHA-256 snapshot' },
-      { keys: 'Ctrl+N', description: 'New studio project' },
-      { keys: '? / F1', description: 'Show this shortcuts reference' },
+      { keys: 'Ctrl', description: 'Move in small steps' },
+      { keys: 'Alt', description: 'Skip snapping' },
+      { keys: 'Shift', description: 'Also move everything after' },
+      { keys: 'Ctrl+Alt', description: 'Make a pause after the word (drag its right edge)' },
+    ],
+  },
+  {
+    title: 'Edit and save',
+    items: [
+      { keys: 'Ctrl+Z', description: 'Undo' },
+      { keys: 'Ctrl+Shift+Z', description: 'Redo' },
+      { keys: 'Delete', description: 'Unplace the word (it stays, without a time), or delete the line' },
+      { keys: 'Ctrl+S', description: 'Save' },
+      { keys: 'Ctrl+N', description: 'New project' },
+      { keys: '? / F1', description: 'Show this list' },
     ],
   },
 ]
@@ -69,11 +81,9 @@ export function ShortcutsDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Keyboard className="size-4 text-playhead" />
-            Studio Keyboard Shortcuts
+            Keyboard shortcuts
           </DialogTitle>
-          <DialogDescription>
-            NLE-grade transport, stamping, and timeline precision controls.
-          </DialogDescription>
+          <DialogDescription>You can do everything with the mouse too.</DialogDescription>
         </DialogHeader>
 
         <div className="grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto pr-1 md:grid-cols-2">
@@ -82,7 +92,7 @@ export function ShortcutsDialog() {
               key={group.title}
               className="flex flex-col gap-2 rounded-md border border-border bg-surface-recessed p-3"
             >
-              <div className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              <div className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                 {group.title}
               </div>
               <div className="divide-y divide-border-subtle">
@@ -94,7 +104,7 @@ export function ShortcutsDialog() {
                     <span className="text-[11px] leading-snug text-foreground/90">
                       {item.description}
                     </span>
-                    <kbd className="font-timecode shrink-0 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-playhead">
+                    <kbd className="font-timecode shrink-0 rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-playhead">
                       {item.keys}
                     </kbd>
                   </div>

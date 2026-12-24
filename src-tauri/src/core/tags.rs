@@ -44,9 +44,35 @@ pub fn classify_media_kind(path: &Path, probe_has_video: Option<bool>) -> MediaK
     }
 }
 
+/// Refuse a file without sound, before a project depends on it.
+fn check_playable(
+    path: &Path,
+    probe: Option<&ffmpeg::ProbeInfo>,
+    can_read_tags: bool,
+) -> Result<(), String> {
+    const NOT_PLAYABLE: &str = "TuneText can't play this file. Choose another song or video.";
+    match probe {
+        Some(p) if p.has_audio => Ok(()),
+        Some(p) if p.has_video => {
+            Err("This video has no sound. Choose another song or video.".to_string())
+        }
+        Some(_) => Err(NOT_PLAYABLE.to_string()),
+        None if ffmpeg::ffprobe_path().is_some() => Err(NOT_PLAYABLE.to_string()),
+        // Without the probe, only the kinds of files that can be read here can be judged.
+        None => {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            if can_read_tags || !matches!(ext.as_str(), "mp3" | "flac" | "wav" | "m4a" | "ogg") {
+                Ok(())
+            } else {
+                Err(NOT_PLAYABLE.to_string())
+            }
+        }
+    }
+}
+
 pub fn extract_tags(path: &Path) -> Result<ExtractedTags, String> {
     if !path.is_file() {
-        return Err(format!("Media file not found: {}", path.display()));
+        return Err(format!("There is no file at {}", path.display()));
     }
 
     let mut title: Option<String> = None;
@@ -55,7 +81,9 @@ pub fn extract_tags(path: &Path) -> Result<ExtractedTags, String> {
     let mut duration_ms: u64 = 0;
     let mut has_cover_art = false;
 
-    if let Ok(tagged) = lofty::probe::Probe::open(path).and_then(|p| p.read()) {
+    let tagged = lofty::probe::Probe::open(path).and_then(|p| p.read()).ok();
+    let can_read_tags = tagged.is_some();
+    if let Some(tagged) = tagged {
         let props_ms = tagged.properties().duration().as_millis() as u64;
         if props_ms > 0 {
             duration_ms = props_ms;
@@ -78,6 +106,7 @@ pub fn extract_tags(path: &Path) -> Result<ExtractedTags, String> {
     }
 
     let probe = ffmpeg::probe_media(path).ok();
+    check_playable(path, probe.as_ref(), can_read_tags)?;
     if let Some(ref p) = probe {
         if p.duration_ms > 0 {
             duration_ms = p.duration_ms;
@@ -146,9 +175,49 @@ pub fn sniff_image_mime(bytes: &[u8]) -> &'static str {
     }
 }
 
+/// A short, quiet tone for tests that need a real song.
+#[cfg(test)]
+pub(crate) fn write_test_wav(path: &Path, seconds: u32) {
+    const RATE: u32 = 8000;
+    let data_bytes = RATE * seconds * 2;
+    let mut buf = Vec::with_capacity(44 + data_bytes as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    buf.extend_from_slice(b"WAVEfmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    buf.extend_from_slice(&1u16.to_le_bytes()); // mono
+    buf.extend_from_slice(&RATE.to_le_bytes());
+    buf.extend_from_slice(&(RATE * 2).to_le_bytes());
+    buf.extend_from_slice(&2u16.to_le_bytes());
+    buf.extend_from_slice(&16u16.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..RATE * seconds {
+        let v = ((i as f32 * 0.1).sin() * 12000.0) as i16;
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(path, buf).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_without_sound_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.wav");
+        write_test_wav(&song, 1);
+        assert_eq!(extract_tags(&song).unwrap().duration_ms, 1000);
+
+        for (name, bytes) in [("text.mp3", &b"not a song"[..]), ("empty.mp3", b""), ("empty.wav", b"")] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(extract_tags(&path).unwrap_err().contains("can't play"), "{name}");
+        }
+        assert!(extract_tags(&dir.path().join("gone.mp3")).unwrap_err().contains("no file"));
+    }
 
     #[test]
     fn media_kind_classification_by_extension() {

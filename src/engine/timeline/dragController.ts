@@ -1,19 +1,20 @@
 import { soundEngine } from '@/engine/audio/soundEngine'
 import { hitTestTimeline, type TimelineHit } from '@/engine/timeline/hitTest'
 import type { TrackHeights, TrackLayout } from '@/engine/timeline/renderer'
+import { collectSnapCandidates, findSnapMs } from '@/engine/timeline/snap'
 import {
   getWordEffectiveEnd,
   moveLine,
   moveTrackForward,
   moveWord,
   parkWord,
-  splitLineAt,
   trimLineEdge,
   trimWordLeft,
   trimWordRightBreathGap,
   trimWordRightChained,
   unparkWordAt,
 } from '@/lib/editOps'
+import { splitLine } from '@/lib/lineActions'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import type { TimelineTool } from '@/store/uiStore'
@@ -44,7 +45,9 @@ interface ActiveDrag {
   wordIdx: number
   initialStartMs: number
   initialEndMs: number
-  snapCandidates: number[]
+  /** Where the dragged edge was, and what it can stick to. Collected again when Shift changes. */
+  songMs: number
+  snap: { following: boolean; candidates: number[] } | null
   ripple: boolean
   breathGap: boolean
 }
@@ -65,63 +68,6 @@ export interface DragContextParams {
   heights: TrackHeights
   layout: TrackLayout
   scrollMsRef: { current: number }
-}
-
-function collectSnapCandidates(
-  doc: LyricsDoc,
-  currentMs: number,
-  excludeLineIdx?: number,
-  excludeWordIdx?: number,
-): number[] {
-  const set = new Set<number>()
-  set.add(0)
-  set.add(Math.round(currentMs))
-
-  for (let li = 0; li < doc.lines.length; li++) {
-    const line = doc.lines[li]
-    if (li !== excludeLineIdx || excludeWordIdx != null) {
-      set.add(line.start_ms)
-      set.add(line.end_ms)
-    }
-    const words = line.words ?? []
-    for (let wi = 0; wi < words.length; wi++) {
-      const w = words[wi]
-      if (w._parked) continue
-      if (li === excludeLineIdx && wi === excludeWordIdx) continue
-      set.add(w.start_ms)
-      if (w.end_ms != null) set.add(w.end_ms)
-    }
-  }
-
-  return Array.from(set)
-}
-
-function findSnapMs(
-  rawMs: number,
-  candidates: number[],
-  pps: number,
-  enabled: boolean,
-): { ms: number; guideMs: number | null } {
-  if (!enabled || candidates.length === 0) {
-    return { ms: Math.max(0, Math.round(rawMs)), guideMs: null }
-  }
-  const thresholdMs = (8 / Math.max(15, pps)) * 1000
-  let bestDist = thresholdMs
-  let bestCandidate: number | null = null
-
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i]
-    const dist = Math.abs(c - rawMs)
-    if (dist <= bestDist) {
-      bestDist = dist
-      bestCandidate = c
-    }
-  }
-
-  if (bestCandidate != null) {
-    return { ms: bestCandidate, guideMs: bestCandidate }
-  }
-  return { ms: Math.max(0, Math.round(rawMs)), guideMs: null }
 }
 
 export class TimelineDragController {
@@ -174,8 +120,8 @@ export class TimelineDragController {
       xToMs(params.localX),
     )
 
-    // Hand Pan (H tool or middle click)
-    if (params.tool === 'hand' || params.button === 1) {
+    // Middle-button drag pans
+    if (params.button === 1) {
       this.active = {
         kind: 'pan',
         label: 'Pan',
@@ -192,7 +138,8 @@ export class TimelineDragController {
         wordIdx: -1,
         initialStartMs: 0,
         initialEndMs: 0,
-        snapCandidates: [],
+        songMs: 0,
+        snap: null,
         ripple: false,
         breathGap: false,
       }
@@ -205,36 +152,27 @@ export class TimelineDragController {
 
     const hit = this.hitTest(params)
 
-    // Razor tool (C): split line immediately on click
-    if (params.tool === 'razor') {
+    // Split tool (C): split line immediately on click
+    if (params.tool === 'split') {
       if (doc && hit.lineIdx != null) {
-        const candidates = collectSnapCandidates(doc, playback.getClockMs())
-        const snapped = findSnapMs(
-          hit.timeMs,
-          candidates,
-          params.pps,
-          params.snap && !params.altKey,
-        )
         editor.selectLine(hit.lineIdx, null)
-        editor.mutateDoc((d) => splitLineAt(d, hit.lineIdx!, snapped.ms), {
-          label: 'Razor split line',
-        })
+        splitLine(hit.lineIdx, hit.timeMs)
         return { handled: true, needsRender: true }
       }
-      // Empty/ruler click with Razor scrubs playhead
+      // Empty/ruler click with Split scrubs playhead
       playback.seekTo(clickMs)
       soundEngine.scrubGrain(clickMs, 70)
       this.active = this.createScrubDrag(params, clickMs, doc)
       return { handled: true, needsRender: true }
     }
 
-    // Track Forward tool (A)
-    if (params.tool === 'forward' && doc && hit.lineIdx != null) {
+    // Shift tool (A): move this line and everything after it
+    if (params.tool === 'shift' && doc && hit.lineIdx != null) {
       editor.selectLine(hit.lineIdx, hit.wordIdx ?? null)
-      editor.beginTransaction('Move track forward')
+      editor.beginTransaction('Shift lyrics')
       this.active = {
         kind: 'track_forward',
-        label: 'Move track forward',
+        label: 'Shift lyrics',
         startClientX: params.clientX,
         startClientY: params.clientY,
         startMs: clickMs,
@@ -244,27 +182,28 @@ export class TimelineDragController {
         wordIdx: hit.wordIdx ?? -1,
         initialStartMs: doc.lines[hit.lineIdx].start_ms,
         initialEndMs: doc.lines[hit.lineIdx].end_ms,
-        snapCandidates: collectSnapCandidates(doc, playback.getClockMs(), hit.lineIdx),
+        songMs: playback.getClockMs(),
+        snap: null,
         ripple: true,
         breathGap: false,
       }
       return { handled: true, needsRender: true }
     }
 
-    // Line / Word / Parked interactions for Select (V) and Ripple (B)
+    // Line and word dragging. Holding Shift also moves everything after.
     if (doc && hit.lineIdx != null) {
       const line = doc.lines[hit.lineIdx]
-      const ripple = params.tool === 'ripple' || params.shiftKey
+      const ripple = params.shiftKey
 
       if (hit.type === 'line_left' || hit.type === 'line_right' || hit.type === 'line_body') {
         editor.selectLine(hit.lineIdx, null)
         const label =
           hit.type === 'line_body'
             ? ripple
-              ? 'Ripple move line'
+              ? 'Move line and what follows'
               : 'Move line'
             : ripple
-              ? 'Ripple trim line'
+              ? 'Trim line and move what follows'
               : 'Trim line'
         editor.beginTransaction(label)
         this.active = {
@@ -279,7 +218,8 @@ export class TimelineDragController {
           wordIdx: -1,
           initialStartMs: line.start_ms,
           initialEndMs: line.end_ms,
-          snapCandidates: collectSnapCandidates(doc, playback.getClockMs(), hit.lineIdx),
+          songMs: playback.getClockMs(),
+          snap: null,
           ripple,
           breathGap: false,
         }
@@ -302,13 +242,13 @@ export class TimelineDragController {
             (hit.type === 'word_right' && params.ctrlKey && params.altKey)
           const label =
             hit.type === 'parked_chip'
-              ? 'Place parked word'
+              ? 'Place word'
               : hit.type === 'word_body'
                 ? 'Move word'
                 : hit.type === 'word_left'
                   ? 'Trim word start'
                   : breathGap
-                    ? 'Trim breath gap'
+                    ? 'Change pause after word'
                     : 'Trim word end'
 
           editor.beginTransaction(label)
@@ -324,12 +264,8 @@ export class TimelineDragController {
             wordIdx: hit.wordIdx,
             initialStartMs: word.start_ms,
             initialEndMs: getWordEffectiveEnd(line, hit.wordIdx),
-            snapCandidates: collectSnapCandidates(
-              doc,
-              playback.getClockMs(),
-              hit.lineIdx,
-              hit.wordIdx,
-            ),
+            songMs: playback.getClockMs(),
+            snap: null,
             ripple,
             breathGap,
           }
@@ -366,7 +302,8 @@ export class TimelineDragController {
       wordIdx: -1,
       initialStartMs: 0,
       initialEndMs: 0,
-      snapCandidates: [],
+      songMs: 0,
+      snap: null,
       ripple: false,
       breathGap: false,
     }
@@ -375,6 +312,13 @@ export class TimelineDragController {
   pointerMove(params: DragContextParams): boolean {
     const drag = this.active
     if (!drag) return false
+
+    // Esc or Undo already took this drag back, so moving on must not start it again.
+    const isEdit = drag.kind !== 'pan' && drag.kind !== 'scrub'
+    if (isEdit && !useEditorStore.getState().activeTransaction) {
+      this.cancel()
+      return true
+    }
 
     const dx = params.clientX - drag.startClientX
 
@@ -410,6 +354,20 @@ export class TimelineDragController {
     const fineScale = params.ctrlKey && !isBreathCombo ? 0.1 : 1
     const rawDeltaMs = (dx / params.pps) * 1000 * fineScale
     const snapEnabled = params.snap && !params.altKey
+    // Only whole lines and their edges take the lines after them along.
+    const ripple =
+      drag.kind === 'track_forward' || (drag.wordIdx < 0 && (drag.ripple || params.shiftKey))
+    const snapTo = (targetMs: number, fromMs: number | null): number => {
+      const snapped = findSnapMs(
+        targetMs,
+        snapEnabled ? this.snapCandidates(drag, ripple) : [],
+        params.pps,
+        snapEnabled,
+        fromMs,
+      )
+      this.snapGuideMs = snapped.guideMs
+      return snapped.ms
+    }
 
     let nextDoc = drag.baselineDoc
     let scrubMs: number | null = null
@@ -418,43 +376,32 @@ export class TimelineDragController {
 
     switch (drag.kind) {
       case 'track_forward': {
-        const targetStart = drag.initialStartMs + rawDeltaMs
-        const snapped = findSnapMs(targetStart, drag.snapCandidates, params.pps, snapEnabled)
-        this.snapGuideMs = snapped.guideMs
-        const deltaMs = snapped.ms - drag.initialStartMs
+        const newMs = snapTo(drag.initialStartMs + rawDeltaMs, drag.initialStartMs)
+        const deltaMs = newMs - drag.initialStartMs
         nextDoc = moveTrackForward(drag.baselineDoc, drag.lineIdx, deltaMs)
-        scrubMs = snapped.ms
+        scrubMs = newMs
         break
       }
 
       case 'line_body': {
-        const ripple = drag.ripple || params.shiftKey
-        const targetStart = drag.initialStartMs + rawDeltaMs
-        const snapped = findSnapMs(targetStart, drag.snapCandidates, params.pps, snapEnabled)
-        this.snapGuideMs = snapped.guideMs
-        const deltaMs = snapped.ms - drag.initialStartMs
+        const newMs = snapTo(drag.initialStartMs + rawDeltaMs, drag.initialStartMs)
+        const deltaMs = newMs - drag.initialStartMs
         nextDoc = moveLine(drag.baselineDoc, drag.lineIdx, deltaMs, ripple)
-        scrubMs = snapped.ms
+        scrubMs = newMs
         break
       }
 
       case 'line_left': {
-        const ripple = drag.ripple || params.shiftKey
-        const targetMs = drag.initialStartMs + rawDeltaMs
-        const snapped = findSnapMs(targetMs, drag.snapCandidates, params.pps, snapEnabled)
-        this.snapGuideMs = snapped.guideMs
-        nextDoc = trimLineEdge(drag.baselineDoc, drag.lineIdx, 'start', snapped.ms, ripple)
-        scrubMs = snapped.ms
+        const newMs = snapTo(drag.initialStartMs + rawDeltaMs, drag.initialStartMs)
+        nextDoc = trimLineEdge(drag.baselineDoc, drag.lineIdx, 'start', newMs, ripple)
+        scrubMs = newMs
         break
       }
 
       case 'line_right': {
-        const ripple = drag.ripple || params.shiftKey
-        const targetMs = drag.initialEndMs + rawDeltaMs
-        const snapped = findSnapMs(targetMs, drag.snapCandidates, params.pps, snapEnabled)
-        this.snapGuideMs = snapped.guideMs
-        nextDoc = trimLineEdge(drag.baselineDoc, drag.lineIdx, 'end', snapped.ms, ripple)
-        scrubMs = snapped.ms
+        const newMs = snapTo(drag.initialEndMs + rawDeltaMs, drag.initialEndMs)
+        nextDoc = trimLineEdge(drag.baselineDoc, drag.lineIdx, 'end', newMs, ripple)
+        scrubMs = newMs
         break
       }
 
@@ -463,34 +410,28 @@ export class TimelineDragController {
           this.parkHover = true
           nextDoc = parkWord(drag.baselineDoc, drag.lineIdx, drag.wordIdx)
         } else {
-          const targetStart = drag.initialStartMs + rawDeltaMs
-          const snapped = findSnapMs(targetStart, drag.snapCandidates, params.pps, snapEnabled)
-          this.snapGuideMs = snapped.guideMs
-          nextDoc = moveWord(drag.baselineDoc, drag.lineIdx, drag.wordIdx, snapped.ms)
-          scrubMs = snapped.ms
+          const newMs = snapTo(drag.initialStartMs + rawDeltaMs, drag.initialStartMs)
+          nextDoc = moveWord(drag.baselineDoc, drag.lineIdx, drag.wordIdx, newMs)
+          scrubMs = newMs
         }
         break
       }
 
       case 'word_left': {
-        const targetMs = drag.initialStartMs + rawDeltaMs
-        const snapped = findSnapMs(targetMs, drag.snapCandidates, params.pps, snapEnabled)
-        this.snapGuideMs = snapped.guideMs
-        nextDoc = trimWordLeft(drag.baselineDoc, drag.lineIdx, drag.wordIdx, snapped.ms)
-        scrubMs = snapped.ms
+        const newMs = snapTo(drag.initialStartMs + rawDeltaMs, drag.initialStartMs)
+        nextDoc = trimWordLeft(drag.baselineDoc, drag.lineIdx, drag.wordIdx, newMs)
+        scrubMs = newMs
         break
       }
 
       case 'word_right':
       case 'word_breath_end': {
         const useBreath = drag.breathGap || (params.ctrlKey && params.altKey)
-        const targetMs = drag.initialEndMs + rawDeltaMs
-        const snapped = findSnapMs(targetMs, drag.snapCandidates, params.pps, snapEnabled)
-        this.snapGuideMs = snapped.guideMs
+        const newMs = snapTo(drag.initialEndMs + rawDeltaMs, drag.initialEndMs)
         nextDoc = useBreath
-          ? trimWordRightBreathGap(drag.baselineDoc, drag.lineIdx, drag.wordIdx, snapped.ms)
-          : trimWordRightChained(drag.baselineDoc, drag.lineIdx, drag.wordIdx, snapped.ms)
-        scrubMs = snapped.ms
+          ? trimWordRightBreathGap(drag.baselineDoc, drag.lineIdx, drag.wordIdx, newMs)
+          : trimWordRightChained(drag.baselineDoc, drag.lineIdx, drag.wordIdx, newMs)
+        scrubMs = newMs
         break
       }
 
@@ -500,10 +441,9 @@ export class TimelineDragController {
             0,
             params.scrollMsRef.current + (params.localX / params.pps) * 1000,
           )
-          const snapped = findSnapMs(rawTargetMs, drag.snapCandidates, params.pps, snapEnabled)
-          this.snapGuideMs = snapped.guideMs
-          nextDoc = unparkWordAt(drag.baselineDoc, drag.lineIdx, drag.wordIdx, snapped.ms)
-          scrubMs = snapped.ms
+          const newMs = snapTo(rawTargetMs, null)
+          nextDoc = unparkWordAt(drag.baselineDoc, drag.lineIdx, drag.wordIdx, newMs)
+          scrubMs = newMs
         } else {
           nextDoc = drag.baselineDoc
         }
@@ -516,6 +456,19 @@ export class TimelineDragController {
       soundEngine.scrubGrain(scrubMs, 70)
     }
     return true
+  }
+
+  private snapCandidates(drag: ActiveDrag, following: boolean): number[] {
+    if (drag.snap?.following === following) return drag.snap.candidates
+    const wholeLine = drag.kind === 'track_forward' || drag.kind === 'line_body'
+    const candidates = collectSnapCandidates(drag.baselineDoc, drag.songMs, {
+      lineIdx: drag.lineIdx,
+      wordIdx: wholeLine || drag.wordIdx < 0 ? undefined : drag.wordIdx,
+      wholeLine,
+      following,
+    })
+    drag.snap = { following, candidates }
+    return candidates
   }
 
   pointerUp(): boolean {

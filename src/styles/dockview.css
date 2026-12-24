@@ -23,17 +23,17 @@
   --dv-activegroup-visiblepanel-tab-color: #F2F2F2;
   --dv-activegroup-hiddenpanel-tab-color: #9A9A9A;
   --dv-inactivegroup-visiblepanel-tab-color: #D4D4D4;
-  --dv-inactivegroup-hiddenpanel-tab-color: #7A7A7A;
+  --dv-inactivegroup-hiddenpanel-tab-color: #9A9A9A;
 
   /* Crisp 1px Splitters & Borders */
   --dv-separator-border: var(--border);
   --dv-tab-divider-color: var(--border-subtle);
   --dv-paneview-header-border-color: var(--border);
   --dv-paneview-active-outline-color: var(--playhead);
-  --dv-sash-color: transparent;
-  --dv-active-sash-color: var(--playhead);
+  --dv-sash-color: rgba(255, 255, 255, 0.035);
+  --dv-active-sash-color: rgba(96, 165, 250, 0.6);
   --dv-active-sash-transition-duration: 0.12s;
-  --dv-active-sash-transition-delay: 0.08s;
+  --dv-active-sash-transition-delay: 0.04s;
 
   /* Drag-and-Drop Overlay & Hover */
   --dv-drag-over-background-color: rgba(59, 130, 246, 0.14);
@@ -58,10 +58,17 @@
 .dockview-theme-tunetext .dv-tab {
   font-weight: 500;
   letter-spacing: 0.01em;
-  padding: 0 10px;
+  padding: 0 8px;
+  min-width: 0;
+  overflow: hidden;
+  cursor: grab;
   border-right: 1px solid var(--border-subtle);
   position: relative;
   transition: color 120ms ease, background-color 120ms ease;
+}
+
+.dockview-theme-tunetext .dv-tab:active {
+  cursor: grabbing;
 }
 
 .dockview-theme-tunetext .dv-tab:hover {
@@ -90,14 +97,22 @@
   background: #6E6E6E;
 }
 
-/* Hide tab close button on studio panels (panels stay dockable/restorable via Window menu) */
+/* Subtle tab close button (reopen any closed panel via Window menu) */
 .dockview-theme-tunetext .dv-default-tab-action {
-  display: none;
+  opacity: 0.45;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.dockview-theme-tunetext .dv-tab:hover .dv-default-tab-action,
+.dockview-theme-tunetext .dv-default-tab-action:hover {
+  opacity: 1;
 }
 
 .dockview-theme-tunetext .dv-default-tab-content {
   font-size: 11px;
   line-height: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Panel content wrapper fills cleanly */
@@ -116,7 +131,28 @@
   transition: none;
 }
 
-/* Crisp 1px splitter hairlines */
+/* Crisp resizable split-pane dividers with visible hover/active feedback and cursor cues */
+.dockview-theme-tunetext .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
+  width: 5px;
+}
+
+.dockview-theme-tunetext .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {
+  height: 5px;
+}
+
+.dockview-theme-tunetext .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash.dv-enabled {
+  cursor: col-resize;
+}
+
+.dockview-theme-tunetext .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash.dv-enabled {
+  cursor: row-resize;
+}
+
 .dockview-theme-tunetext .dv-sash-container .dv-sash {
   transition: background-color 120ms ease;
+}
+
+.dockview-theme-tunetext .dv-sash-container .dv-sash.dv-enabled:hover,
+.dockview-theme-tunetext .dv-sash-container .dv-sash.dv-enabled:active {
+  background-color: var(--dv-active-sash-color);
 }

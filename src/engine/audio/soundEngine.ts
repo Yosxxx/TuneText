@@ -9,7 +9,11 @@ interface ActiveSourceEntry {
 
 const PRE_ROLL_SEC = 0.015
 const SCRUB_COOLDOWN_MS = 45
-const AUDITION_FADE_SEC = 0.008
+/**
+ * Unpacked, an hour of music takes more than half a gigabyte. A song longer than this plays from
+ * its file, and is only unpacked when the user wants to hear the vocals.
+ */
+export const UNPACK_UP_TO_MS = 10 * 60 * 1000
 
 function getAudioContextConstructor(): typeof AudioContext | null {
   if (typeof window === 'undefined') return null
@@ -41,13 +45,13 @@ export class SoundEngine {
   private mixBuffer: AudioBuffer | null = null
   private vocalsBuffer: AudioBuffer | null = null
   private stemMode: StemMode = 'mix'
+  private longSong: { mixUrl: string | null; vocalsUrl: string | null } | null = null
 
   private loadToken = 0
   private fetchController: AbortController | null = null
   private readyListeners = new Set<() => void>()
 
   private activeSources: ActiveSourceEntry[] = []
-  private auditionSources: ActiveSourceEntry[] = []
   private isPlaying = false
   private playAnchorMs = 0
   private startCtxSec = 0
@@ -101,6 +105,11 @@ export class SoundEngine {
     }
   }
 
+  /** The vocals of a long song were asked for, but cannot be heard yet. */
+  isUnpackingLongSong(): boolean {
+    return this.longSong !== null && this.stemMode !== 'mix' && !this.isActiveForStem(this.stemMode)
+  }
+
   isReady(stem: AudioStemKind): boolean {
     return stem === 'mix' ? this.mixBuffer !== null : this.vocalsBuffer !== null
   }
@@ -118,7 +127,20 @@ export class SoundEngine {
     }
   }
 
-  async loadStems(mixUrl: string | null, vocalsUrl: string | null): Promise<void> {
+  async loadStems(
+    mixUrl: string | null,
+    vocalsUrl: string | null,
+    durationMs = 0,
+  ): Promise<void> {
+    this.longSong = durationMs > UNPACK_UP_TO_MS ? { mixUrl, vocalsUrl } : null
+    if (this.longSong && this.stemMode === 'mix') {
+      await this.unpack(null, null)
+      return
+    }
+    await this.unpack(mixUrl, vocalsUrl)
+  }
+
+  private async unpack(mixUrl: string | null, vocalsUrl: string | null): Promise<void> {
     const token = ++this.loadToken
     if (this.fetchController) {
       this.fetchController.abort()
@@ -126,7 +148,6 @@ export class SoundEngine {
     }
 
     this.stop()
-    this.stopAuditionNodes()
     this.mixBuffer = null
     this.vocalsBuffer = null
     this.notifyReady()
@@ -170,7 +191,12 @@ export class SoundEngine {
   }
 
   setStemMode(mode: StemMode): void {
+    const before = this.stemMode
     this.stemMode = mode
+    if (this.longSong && (before === 'mix') !== (mode === 'mix')) {
+      const { mixUrl, vocalsUrl } = this.longSong
+      void (mode === 'mix' ? this.unpack(null, null) : this.unpack(mixUrl, vocalsUrl))
+    }
     if (!this.ctx || !this.mixGain || !this.vocalsGain) return
 
     const { mix, vocals } = getStemGains(mode)
@@ -284,55 +310,6 @@ export class SoundEngine {
     scheduleGrain(this.vocalsBuffer, this.vocalsGain)
   }
 
-  auditionSpan(startMs: number, endMs: number): void {
-    const ctx = this.ensureContext()
-    if (!ctx || !this.mixGain || !this.vocalsGain) return
-
-    this.stopAuditionNodes()
-
-    const safeStartMs = Math.max(0, Number.isFinite(startMs) ? startMs : 0)
-    const safeEndMs = Math.max(safeStartMs + 30, Number.isFinite(endMs) ? endMs : safeStartMs + 200)
-    const offsetSec = safeStartMs / 1000
-    const durSec = Math.max(0.03, (safeEndMs - safeStartMs) / 1000)
-    const startAt = ctx.currentTime + 0.005
-
-    const entries: ActiveSourceEntry[] = []
-
-    const scheduleSlice = (buffer: AudioBuffer | null, targetGain: GainNode) => {
-      if (!buffer || offsetSec >= buffer.duration) return
-      const playableDur = Math.min(durSec, buffer.duration - offsetSec)
-      if (playableDur <= 0.01) return
-
-      const source = ctx.createBufferSource()
-      const envGain = ctx.createGain()
-      source.buffer = buffer
-
-      const fade = Math.min(AUDITION_FADE_SEC, playableDur * 0.25)
-      envGain.gain.setValueAtTime(0, startAt)
-      envGain.gain.linearRampToValueAtTime(1, startAt + fade)
-      envGain.gain.setValueAtTime(1, startAt + Math.max(fade, playableDur - fade))
-      envGain.gain.linearRampToValueAtTime(0, startAt + playableDur)
-
-      source.connect(envGain)
-      envGain.connect(targetGain)
-      source.onended = () => {
-        try {
-          source.disconnect()
-          envGain.disconnect()
-        } catch {
-          // ignore
-        }
-        this.auditionSources = this.auditionSources.filter((entry) => entry.source !== source)
-      }
-      source.start(startAt, offsetSec, playableDur)
-      entries.push({ source, envGain })
-    }
-
-    scheduleSlice(this.mixBuffer, this.mixGain)
-    scheduleSlice(this.vocalsBuffer, this.vocalsGain)
-    this.auditionSources = entries
-  }
-
   playMetronomeClick(freqHz = 880): void {
     const ctx = this.ensureContext()
     if (!ctx || !this.masterGain) return
@@ -372,7 +349,6 @@ export class SoundEngine {
     }
 
     this.stop()
-    this.stopAuditionNodes()
 
     this.mixBuffer = null
     this.vocalsBuffer = null
@@ -400,25 +376,6 @@ export class SoundEngine {
       }
       try {
         entry.source.disconnect()
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  private stopAuditionNodes(): void {
-    const entries = this.auditionSources
-    this.auditionSources = []
-    for (const entry of entries) {
-      entry.source.onended = null
-      try {
-        entry.source.stop()
-      } catch {
-        // ignore
-      }
-      try {
-        entry.source.disconnect()
-        entry.envGain?.disconnect()
       } catch {
         // ignore
       }

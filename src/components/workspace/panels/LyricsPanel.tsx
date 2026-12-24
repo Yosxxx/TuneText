@@ -13,14 +13,17 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { useVisibleRows } from '@/components/workspace/useVisibleRows'
 import { addLine, getWordEffectiveEnd } from '@/lib/editOps'
 import { fmtTimeMs } from '@/lib/format'
 import type { TimingIssue } from '@/lib/issues'
+import { showEditPanel } from '@/lib/editPanel'
+import { isTimed } from '@/lib/steps'
 import { retimeLineFromText } from '@/lib/textDiff'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
-import { useProjectStore } from '@/store/projectStore'
+import { createEmptyDocForProject, useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { Line } from '@/types/lyrics'
 
@@ -86,10 +89,12 @@ export function LyricsPanel() {
   const seekTo = usePlaybackStore((s) => s.seekTo)
 
   const openContextMenu = useUiStore((s) => s.openContextMenu)
-  const setLyricsImportOpen = useUiStore((s) => s.setLyricsImportOpen)
+  const setAddLyricsOpen = useUiStore((s) => s.setAddLyricsOpen)
   const openResyncDialog = useUiStore((s) => s.openResyncDialog)
 
   const lines = doc?.lines ?? []
+  const locked = useEditorStore((s) => s.locked)
+  const timed = isTimed(doc, activeProject?.synced ?? false)
 
   const [playing, setPlaying] = useState<PlayingHighlight>(() =>
     computePlayingHighlight(lines, usePlaybackStore.getState().getClockMs()),
@@ -126,6 +131,17 @@ export function LyricsPanel() {
     syncToClock(usePlaybackStore.getState().getClockMs())
   }, [lines, syncToClock])
 
+  // Long lyrics have thousands of lines, but only a few can be seen.
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const rows = useVisibleRows(lines.length, viewportRef)
+  const { scrollToRow } = rows
+
+  // Keep the selected line in sight, and the keyboard focus on it when the list has it.
+  useEffect(() => {
+    if (selectedLineIdx === null) return
+    scrollToRow(selectedLineIdx, document.activeElement?.matches('[data-line]') ?? false)
+  }, [selectedLineIdx, scrollToRow])
+
   // Range bounds if Shift+Click range is active
   const rangeBounds = useMemo(() => {
     if (rangeAnchorIdx === null || rangeEndIdx === null) return null
@@ -154,6 +170,9 @@ export function LyricsPanel() {
   )
 
   const handleAddLine = () => {
+    const editor = useEditorStore.getState()
+    if (editor.locked) return
+    if (!editor.doc && activeProject) editor.loadDoc(createEmptyDocForProject(activeProject), true)
     const clockMs = usePlaybackStore.getState().getClockMs()
     const lastEnd = lines.length > 0 ? lines[lines.length - 1].end_ms : clockMs
     const targetStart = Math.max(lastEnd + 200, clockMs)
@@ -161,7 +180,7 @@ export function LyricsPanel() {
 
     mutateDoc(
       (currentDoc) => {
-        const res = addLine(currentDoc, targetStart, 'New lyric line')
+        const res = addLine(currentDoc, targetStart, 'New lyric line', true)
         insertedIdx = res.lineIdx
         return res.doc
       },
@@ -180,6 +199,7 @@ export function LyricsPanel() {
   }
 
   const startEditingLine = (li: number, text: string) => {
+    if (locked) return
     setEditingLineIdx(li)
     setDraftText(text)
   }
@@ -206,24 +226,43 @@ export function LyricsPanel() {
     setDraftText('')
   }
 
+  // Scrolling the edited line away takes its text box away, so keep what was typed.
+  const editedLineIsGone =
+    editingLineIdx !== null && (editingLineIdx < rows.first || editingLineIdx > rows.last)
+  useEffect(() => {
+    if (editedLineIsGone && editingLineIdx !== null) commitInlineEdit(editingLineIdx)
+  })
+
+  const isBuilt = (li: number | null) => li !== null && li >= rows.first && li <= rows.last
+  /** The one line that the Tab key stops at. */
+  const tabStop = isBuilt(selectedLineIdx) ? selectedLineIdx : rows.first
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-card">
       {/* Compact Header Toolbar */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-recessed px-2">
+      <div className="@container flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-recessed px-2">
         <div className="flex items-center gap-1">
-          <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!doc}>
+          <Button
+            size="xs"
+            variant="secondary"
+            onClick={handleAddLine}
+            disabled={!activeProject || locked}
+            title="New line"
+            aria-label="New line"
+          >
             <Plus />
-            Line
+            <span className="hidden @[23rem]:inline">New line</span>
           </Button>
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => setLyricsImportOpen(true)}
-            disabled={!activeProject}
-            title="Import .yaml / .lrc / .txt lyrics"
+            onClick={() => setAddLyricsOpen(true)}
+            disabled={!activeProject || locked}
+            title="Add lyrics: paste them, open a file, or search online"
+            aria-label="Add lyrics"
           >
             <FileUp />
-            Import
+            <span className="hidden @[23rem]:inline">Add lyrics</span>
           </Button>
           {selectedLineIdx !== null && (
             <Button
@@ -236,11 +275,12 @@ export function LyricsPanel() {
                   openResyncDialog([selectedLineIdx, selectedLineIdx])
                 }
               }}
-              disabled={!activeProject}
-              title="Re-sync selected line(s) against isolated vocals"
+              disabled={!activeProject || locked}
+              title="Time again: AI times the selected lines"
+              aria-label="Time again"
             >
               <RefreshCw />
-              Re-sync
+              <span className="hidden @[23rem]:inline">Time again</span>
             </Button>
           )}
         </div>
@@ -252,7 +292,7 @@ export function LyricsPanel() {
                 size="icon-xs"
                 variant="ghost"
                 onClick={() => jumpToIssue(-1)}
-                title="Previous issue (Shift+N)"
+                title="Previous timing problem (Shift+N)"
               >
                 <ChevronLeft className="size-3" />
               </Button>
@@ -260,7 +300,7 @@ export function LyricsPanel() {
                 size="icon-xs"
                 variant="ghost"
                 onClick={() => jumpToIssue(1)}
-                title="Next issue (N)"
+                title="Next timing problem (N)"
               >
                 <ChevronRight className="size-3" />
               </Button>
@@ -271,11 +311,13 @@ export function LyricsPanel() {
             onClick={() => {
               if (issues.length > 0) jumpToIssue(1)
             }}
-            className="cursor-pointer"
+            className={cn('inline-flex h-6 cursor-pointer items-center', lines.length === 0 && 'hidden')}
             title={
               issues.length > 0
-                ? 'Click to jump to next timing issue (N / Shift+N)'
-                : 'No heuristic timing issues'
+                ? 'Go to the next timing problem (N)'
+                : timed
+                  ? 'No timing problems'
+                  : 'Some words have no times yet'
             }
           >
             <Badge
@@ -283,7 +325,7 @@ export function LyricsPanel() {
               className="font-timecode"
             >
               {issues.length > 0 && <AlertTriangle />}
-              {issues.length} {issues.length === 1 ? 'issue' : 'issues'}
+              {issues.length > 0 ? issues.length : timed ? 'No problems' : 'Not timed yet'}
             </Badge>
           </button>
         </div>
@@ -299,16 +341,17 @@ export function LyricsPanel() {
             <Button
               size="xs"
               variant="default"
+              disabled={locked}
               onClick={() => openResyncDialog([rangeBounds.lo, rangeBounds.hi])}
             >
               <RefreshCw />
-              Re-sync {rangeBounds.count} Lines
+              Time these lines again
             </Button>
             <Button
               size="icon-xs"
               variant="ghost"
               onClick={clearLineRange}
-              title="Clear range selection"
+              title="Clear selection"
             >
               <X />
             </Button>
@@ -317,18 +360,22 @@ export function LyricsPanel() {
       )}
 
       {/* Line List */}
-      <ScrollArea className="flex-1">
+      <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
         {lines.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-xs text-muted-foreground">
-            <span>No lyric lines in this project yet.</span>
-            <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!doc}>
-              <Plus />
-              Add First Line
+            <span>No lyrics yet.</span>
+            <Button size="sm" onClick={() => setAddLyricsOpen(true)} disabled={!activeProject}>
+              <FileUp />
+              Add lyrics
             </Button>
           </div>
         ) : (
-          <div className="divide-y divide-border-subtle">
-            {lines.map((line, li) => {
+          <div
+            className="divide-y divide-border-subtle"
+            style={{ paddingTop: rows.paddingTop, paddingBottom: rows.paddingBottom }}
+          >
+            {lines.slice(rows.first, rows.last + 1).map((line, i) => {
+              const li = rows.first + i
               const isSelected = selectedLineIdx === li
               const inRange =
                 rangeBounds !== null && li >= rangeBounds.lo && li <= rangeBounds.hi
@@ -347,14 +394,26 @@ export function LyricsPanel() {
 
               return (
                 <div
-                  key={`${li}-${line.start_ms}`}
+                  key={li}
+                  ref={rows.measureRow}
+                  data-line={li}
+                  // One stop for the Tab key. Up and Down then go through the lines.
+                  tabIndex={li === tabStop ? 0 : -1}
+                  aria-current={isSelected}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.target !== e.currentTarget) return
+                    e.preventDefault()
+                    startEditingLine(li, line.text)
+                  }}
                   onClick={(e) => {
                     if (isEditing) return
                     if (e.shiftKey) {
                       selectLineRange(li)
                     } else {
                       selectLine(li, null)
-                      seekTo(line.start_ms)
+                      // A guessed place in the song would only confuse.
+                      if (!line._untimed) seekTo(line.start_ms)
+                      showEditPanel('line')
                     }
                   }}
                   onDoubleClick={(e) => {
@@ -363,13 +422,14 @@ export function LyricsPanel() {
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault()
-                    selectLine(li, null)
+                    if (!inRange) selectLine(li, null)
                     openContextMenu({
                       kind: 'line',
                       x: e.clientX,
                       y: e.clientY,
                       lineIdx: li,
                       timeMs: line.start_ms,
+                      fromList: true,
                     })
                   }}
                   className={cn(
@@ -396,14 +456,9 @@ export function LyricsPanel() {
                   {/* Line Number, Role & Timecode */}
                   <div className="flex w-16 shrink-0 flex-col gap-0.5 pt-0.5">
                     <div className="flex items-center gap-1">
-                      <span className="font-timecode text-[10px] text-muted-foreground/70">
+                      <span className="font-timecode text-[11px] text-muted-foreground">
                         {String(li + 1).padStart(2, '0')}
                       </span>
-                      {line.role === 'bg' && (
-                        <Badge variant="bg" className="px-1 py-0 text-[8.5px]">
-                          BG
-                        </Badge>
-                      )}
                       {lineIssues && lineIssues.length > 0 && (
                         <span
                           title={lineIssues.map((i) => i.message).join(' · ')}
@@ -416,9 +471,19 @@ export function LyricsPanel() {
                         </span>
                       )}
                     </div>
-                    <span className="font-timecode text-[10px] text-timecode/85">
-                      {fmtTimeMs(line.start_ms)}
+                    <span
+                      className={cn(
+                        'font-timecode text-[11px]',
+                        line._untimed ? 'text-muted-foreground' : 'text-timecode/85',
+                      )}
+                    >
+                      {line._untimed ? 'Not timed' : fmtTimeMs(line.start_ms)}
                     </span>
+                    {line.role === 'bg' && (
+                      <span title="Background vocal" className="text-[11px] text-indigo-300">
+                        Background
+                      </span>
+                    )}
                   </div>
 
                   {/* Interactive Word Spans or Inline LCS Editor */}
@@ -453,6 +518,7 @@ export function LyricsPanel() {
                           return (
                             <span
                               key={`${wi}-${word.start_ms}`}
+                              title={word._parked ? 'This word has no time yet' : undefined}
                               onClick={(e) => {
                                 e.stopPropagation()
                                 if (e.shiftKey) {
@@ -460,9 +526,12 @@ export function LyricsPanel() {
                                   return
                                 }
                                 selectWord(li, wi)
-                                seekTo(word.start_ms)
+                                if (!word._parked) seekTo(word.start_ms)
+                                showEditPanel('word')
                               }}
                               onContextMenu={(e) => {
+                                // With several lines selected the menu is about those lines.
+                                if (inRange) return
                                 e.preventDefault()
                                 e.stopPropagation()
                                 selectWord(li, wi)
@@ -473,12 +542,13 @@ export function LyricsPanel() {
                                   lineIdx: li,
                                   wordIdx: wi,
                                   timeMs: word.start_ms,
+                                  fromList: true,
                                 })
                               }}
                               className={cn(
                                 'rounded px-0.5 whitespace-pre transition-colors',
                                 word._parked
-                                  ? 'bg-track-parked/20 text-track-parked line-through'
+                                  ? 'bg-track-parked/15 text-purple-300'
                                   : wSelected
                                     ? 'bg-track-word/25 text-white ring-1 ring-track-word/70'
                                     : wActive
@@ -497,14 +567,14 @@ export function LyricsPanel() {
                   </div>
 
                   {/* Hover Inline Edit Trigger */}
-                  {!isEditing && (
+                  {!isEditing && !locked && (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation()
                         startEditingLine(li, line.text)
                       }}
-                      title="Edit line text (preserves word timestamps via LCS)"
+                      title="Edit text (keeps the word times)"
                       className="mt-0.5 hidden shrink-0 rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground group-hover:inline-flex"
                     >
                       <Pencil className="size-3" />
@@ -518,9 +588,11 @@ export function LyricsPanel() {
       </ScrollArea>
 
       {/* Bottom Tip */}
-      <div className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[10px] text-muted-foreground">
-        <span>Double-click to LCS edit · Shift+Click to range Re-sync</span>
-        <span className="font-timecode">{lines.length} lines</span>
+      <div className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-surface-recessed px-2.5 text-[11px] text-muted-foreground">
+        <span className="truncate" title="Double-click a line to edit it. Shift+click selects several lines.">
+          Double-click to edit
+        </span>
+        <span className="font-timecode shrink-0">{lines.length} lines</span>
       </div>
     </div>
   )

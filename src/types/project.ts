@@ -1,10 +1,7 @@
-import type { KaraokeStyle, LyricsDoc } from './lyrics'
+import type { LyricsDoc } from './lyrics'
 
 export type MediaKind = 'video' | 'audio'
 export type MediaMode = 'linked' | 'copied'
-export type AudioBgStyle = 'blurred-art' | 'dark-card' | 'solid'
-export type SequencePreset = 'match' | '16:9' | '9:16' | '1:1' | '4:5' | 'custom'
-export type SequenceFit = 'contain' | 'cover'
 
 export interface MediaInfo {
   kind: MediaKind
@@ -28,14 +25,6 @@ export interface SongMeta {
   language: string
 }
 
-export interface SequenceConfig {
-  preset: SequencePreset
-  width?: number | null
-  height?: number | null
-  fit: SequenceFit
-  audio_bg_style: AudioBgStyle
-}
-
 export interface Project {
   id: string
   name: string
@@ -44,8 +33,6 @@ export interface Project {
   synced: boolean
   media?: MediaInfo | null
   meta: SongMeta
-  sequence: SequenceConfig
-  karaoke_style: KaraokeStyle
 }
 
 export interface ProjectSummary {
@@ -58,6 +45,8 @@ export interface ProjectSummary {
   created: number
   has_media: boolean
   media_kind?: MediaKind | null
+  /** The song is in the project folder, so deleting the project deletes it too. */
+  media_copied?: boolean
   media_missing: boolean
   has_lyrics: boolean
   synced: boolean
@@ -70,6 +59,8 @@ export interface ProjectBundle {
   doc: LyricsDoc | null
   has_vocals: boolean
   media_server_port: number
+  /** What had to be repaired while opening the project. */
+  recovered?: Array<'details' | 'lyrics' | 'lyrics-lost'>
 }
 
 export type SaveReason =
@@ -89,17 +80,10 @@ export interface SaveHistoryEntry {
   hash?: string | null
 }
 
-export type AutosaveMode = 'off' | 'change' | number
-
 export interface AppSettings {
   workspace_dir: string
   default_media_mode: MediaMode
-  python_env_mode: 'linked' | 'managed'
-  linked_python_path: string
   latency_ms: number
-  autosave_mode: AutosaveMode
-  prefer_nvenc: boolean
-  vram_idle_unload_sec: number
 }
 
 export interface ExtractedTags {
@@ -112,17 +96,4 @@ export interface ExtractedTags {
   height?: number | null
   fps?: number | null
   kind: MediaKind
-}
-
-export interface LegacyProjectInfo {
-  id: string
-  name: string
-  path: string
-  title: string
-  artist: string
-  has_video: boolean
-  has_lyrics: boolean
-  has_vocals: boolean
-  synced: boolean
-  duration_ms: number
 }

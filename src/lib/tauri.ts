@@ -1,21 +1,19 @@
 import { invoke } from '@tauri-apps/api/core'
+import { logAction, logError } from '@/lib/logger'
 import type {
   ExportFormat,
   ImportLyricsKind,
-  KaraokeStyle,
   LyricsDoc,
 } from '@/types/lyrics'
 import type {
   AppSettings,
   ExtractedTags,
-  LegacyProjectInfo,
   MediaMode,
   Project,
   ProjectBundle,
   ProjectSummary,
   SaveHistoryEntry,
   SaveReason,
-  SequenceConfig,
   SongMeta,
 } from '@/types/project'
 import type {
@@ -23,104 +21,95 @@ import type {
   JobInfo,
   LrclibTrack,
   PeaksMeta,
-  PythonEnvReport,
 } from '@/types/jobs'
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
+async function tracedInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+  const start = now()
+  logAction('ipc', `${cmd}:start`)
+  try {
+    const res = args !== undefined ? await invoke<T>(cmd, args) : await invoke<T>(cmd)
+    const elapsedMs = Math.max(0, Math.round(now() - start))
+    logAction('ipc', `${cmd}:ok`, { elapsedMs })
+    return res
+  } catch (err) {
+    const elapsedMs = Math.max(0, Math.round(now() - start))
+    logError('ipc', `${cmd}:error`, err, { elapsedMs })
+    throw err
+  }
+}
+
 export const tauriApi = {
   // Settings & server info
-  getSettings: () => invoke<AppSettings>('get_settings'),
-  saveSettings: (settings: AppSettings) => invoke<AppSettings>('save_settings', { settings }),
-  getMediaServerPort: () => invoke<number>('get_media_server_port'),
-  getEngineStatus: () => invoke<EngineStatus>('get_engine_status'),
+  getSettings: () => tracedInvoke<AppSettings>('get_settings'),
+  saveSettings: (settings: AppSettings) =>
+    tracedInvoke<AppSettings>('save_settings', { settings }),
+  getMediaServerPort: () => tracedInvoke<number>('get_media_server_port'),
+  getEngineStatus: () => tracedInvoke<EngineStatus>('get_engine_status'),
 
   // Projects CRUD
-  listProjects: () => invoke<ProjectSummary[]>('list_projects'),
-  getProject: (projectId: string) => invoke<ProjectBundle>('get_project', { projectId }),
+  listProjects: () => tracedInvoke<ProjectSummary[]>('list_projects'),
+  getProject: (projectId: string) =>
+    tracedInvoke<ProjectBundle>('get_project', { projectId }),
   createProject: (params: {
     name: string
     meta: Partial<SongMeta>
     mediaPath?: string | null
     mediaMode?: MediaMode | null
-  }) => invoke<ProjectBundle>('create_project', { params }),
+  }) => tracedInvoke<ProjectBundle>('create_project', { params }),
   saveProject: (params: {
     projectId: string
     doc?: LyricsDoc | null
     meta?: SongMeta | null
-    sequence?: SequenceConfig | null
-    karaokeStyle?: KaraokeStyle | null
     synced?: boolean | null
     reason?: SaveReason | null
-  }) => invoke<Project>('save_project', { params }),
+  }) => tracedInvoke<Project>('save_project', { params }),
   renameProject: (projectId: string, name: string) =>
-    invoke<Project>('rename_project', { projectId, name }),
-  deleteProject: (projectId: string) => invoke<void>('delete_project', { projectId }),
+    tracedInvoke<Project>('rename_project', { projectId, name }),
+  deleteProject: (projectId: string) =>
+    tracedInvoke<void>('delete_project', { projectId }),
 
   // Save history & snapshots
   getSaveHistory: (projectId: string) =>
-    invoke<SaveHistoryEntry[]>('get_save_history', { projectId }),
+    tracedInvoke<SaveHistoryEntry[]>('get_save_history', { projectId }),
   restoreSaveSnapshot: (projectId: string, hash: string) =>
-    invoke<ProjectBundle>('restore_save_snapshot', { projectId, hash }),
+    tracedInvoke<ProjectBundle>('restore_save_snapshot', { projectId, hash }),
 
   // Media, tags, waveforms
-  extractMediaTags: (path: string) => invoke<ExtractedTags>('extract_media_tags', { path }),
+  extractMediaTags: (path: string) =>
+    tracedInvoke<ExtractedTags>('extract_media_tags', { path }),
   attachMedia: (projectId: string, path: string, mode: MediaMode) =>
-    invoke<Project>('attach_media', { projectId, path, mode }),
+    tracedInvoke<Project>('attach_media', { projectId, path, mode }),
   relinkMedia: (projectId: string, newPath: string) =>
-    invoke<Project>('relink_media', { projectId, newPath }),
+    tracedInvoke<Project>('relink_media', { projectId, newPath }),
   generatePeaks: (projectId: string, src: 'audio' | 'vocals') =>
-    invoke<PeaksMeta>('generate_peaks', { projectId, src }),
+    tracedInvoke<PeaksMeta>('generate_peaks', { projectId, src }),
 
-  // Legacy LyricSyncer / LRCLIB SYNC migration
-  scanLegacyProjects: (dirPath?: string | null) =>
-    invoke<LegacyProjectInfo[]>('scan_legacy_projects', { dirPath: dirPath ?? null }),
-  importLegacyProject: (sourceDir: string, mediaMode?: MediaMode | null) =>
-    invoke<ProjectBundle>('import_legacy_project', {
-      sourceDir,
-      mediaMode: mediaMode ?? 'linked',
-    }),
-
-  // Lyrics import / export, video render & LRCLIB.net
+  // Lyrics import / export, LRCLIB.net
   importLyricsText: (projectId: string, kind: ImportLyricsKind, text: string) =>
-    invoke<ProjectBundle>('import_lyrics_text', { projectId, kind, text }),
-  exportLyricsText: (projectId: string, format: ExportFormat, savePath?: string | null) =>
-    invoke<string>('export_lyrics_text', {
-      projectId,
-      format,
-      savePath: savePath ?? null,
-    }),
-  exportKaraokeVideo: (params: {
-    projectId: string
-    height?: number | null
-    useNvenc?: boolean | null
-    outputPath?: string | null
-  }) => invoke<JobInfo>('export_karaoke_video', { params }),
+    tracedInvoke<ProjectBundle>('import_lyrics_text', { projectId, kind, text }),
+  exportLyricsText: (projectId: string, format: Exclude<ExportFormat, 'lrclib'>, doc: LyricsDoc, savePath: string) =>
+    tracedInvoke<void>('export_lyrics_text', { projectId, format, doc, savePath }),
   searchLrclib: (params: {
     query?: string | null
     trackName?: string | null
     artistName?: string | null
-  }) => invoke<LrclibTrack[]>('search_lrclib', { params }),
+  }) => tracedInvoke<LrclibTrack[]>('search_lrclib', { params }),
 
   // Warm AI Worker, Engine Setup & URL Download
-  detectPythonEnvs: () => invoke<string[]>('detect_python_envs'),
-  inspectEngineEnv: (pythonPath?: string | null) =>
-    invoke<PythonEnvReport>('inspect_engine_env', { pythonPath: pythonPath ?? null }),
-  installWorkerPackages: (pythonPath: string, packages: string[]) =>
-    invoke<JobInfo>('install_worker_packages', { pythonPath, packages }),
-  setupManagedEngine: (useCuda: boolean) =>
-    invoke<JobInfo>('setup_managed_engine', { useCuda }),
-  freeVram: () => invoke<EngineStatus>('free_vram'),
+  setupManagedEngine: () => tracedInvoke<JobInfo>('setup_managed_engine'),
   separateVocalsOnly: (projectId: string, device?: string | null) =>
-    invoke<JobInfo>('separate_vocals_only', { projectId, device: device ?? null }),
+    tracedInvoke<JobInfo>('separate_vocals_only', { projectId, device: device ?? null }),
   runAutoSync: (params: {
     projectId: string
     model?: string | null
     language?: string | null
     device?: string | null
-  }) => invoke<JobInfo>('run_auto_sync', { params }),
+  }) => tracedInvoke<JobInfo>('run_auto_sync', { params }),
   runResyncRange: (params: {
     projectId: string
     firstLine: number
@@ -129,14 +118,15 @@ export const tauriApi = {
     model?: string | null
     language?: string | null
     device?: string | null
-  }) => invoke<JobInfo>('run_resync_range', { params }),
-  downloadMediaUrl: (projectId: string, url: string) =>
-    invoke<JobInfo>('download_media_url', { projectId, url }),
+  }) => tracedInvoke<JobInfo>('run_resync_range', { params }),
+  /** `maxHeight` limits the picture. Null downloads the best there is. */
+  downloadMediaUrl: (projectId: string, url: string, maxHeight: number | null) =>
+    tracedInvoke<JobInfo>('download_media_url', { projectId, url, maxHeight }),
 
   // Jobs
-  listJobs: () => invoke<JobInfo[]>('list_jobs'),
-  getJob: (jobId: string) => invoke<JobInfo>('get_job', { jobId }),
-  cancelJob: (jobId: string) => invoke<void>('cancel_job', { jobId }),
+  listJobs: () => tracedInvoke<JobInfo[]>('list_jobs'),
+  getJob: (jobId: string) => tracedInvoke<JobInfo>('get_job', { jobId }),
+  cancelJob: (jobId: string) => tracedInvoke<void>('cancel_job', { jobId }),
 }
 
 export function mediaUrl(port: number, projectId: string, kind: 'media' | 'vocals' | 'cover'): string {

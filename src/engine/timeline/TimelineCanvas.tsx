@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { soundEngine } from '@/engine/audio/soundEngine'
 import { TimelineDragController, type DragContextParams } from '@/engine/timeline/dragController'
 import { hitTestTimeline } from '@/engine/timeline/hitTest'
 import {
@@ -7,8 +6,21 @@ import {
   renderTimeline,
   type TrackHeights,
 } from '@/engine/timeline/renderer'
-import { getWordEffectiveEnd, moveWord, unparkWordAt } from '@/lib/editOps'
+import { getWordEffectiveEnd, unparkWordAt } from '@/lib/editOps'
+import { commitTyping } from '@/lib/commitTyping'
+import { showEditPanel } from '@/lib/editPanel'
+import { getActionLines } from '@/lib/lineActions'
 import { isTauriRuntime, peaksUrl } from '@/lib/tauri'
+import {
+  clampTimelinePps,
+  computeAnchoredScrollMs,
+  computeZoomBarGeometry,
+  computeZoomFromEdgeDrag,
+  maxTimelineScrollMs,
+  lowestZoom,
+  MIN_TIMELINE_PPS,
+  zoomToFit,
+} from '@/lib/timelineZoom'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import { useProjectStore } from '@/store/projectStore'
@@ -51,21 +63,37 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   const activeProject = useProjectStore((s) => s.activeProject)
   const hasVocals = useProjectStore((s) => s.hasVocals)
   const mediaServerPort = useProjectStore((s) => s.mediaServerPort)
+  const mediaVersion = useProjectStore((s) => s.mediaVersion)
   const isPlaying = usePlaybackStore((s) => s.isPlaying)
 
   const [cursorStyle, setCursorStyle] = useState<string>('default')
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const zoomBarTrackRef = useRef<HTMLDivElement | null>(null)
+  const zoomBarThumbRef = useRef<HTMLDivElement | null>(null)
+  const zoomBarPlayheadRef = useRef<HTMLDivElement | null>(null)
+  const zoomBarDragRef = useRef<{
+    mode: 'pan' | 'left' | 'right'
+    startClientX: number
+    startScrollMs: number
+    startVisibleMs: number
+    durationMs: number
+    trackWidth: number
+  } | null>(null)
   const heightsRef = useRef<TrackHeights>(heights)
   heightsRef.current = heights
 
   const sizeRef = useRef({ width: 800, height: 240 })
   const scrollMsRef = useRef(0)
+  const lastPpsRef = useRef(useUiStore.getState().pps)
   const audioPeaksRef = useRef<Float32Array | null>(null)
   const vocalsPeaksRef = useRef<Float32Array | null>(null)
+  const audioNoteRef = useRef<string | null>(null)
+  const vocalsNoteRef = useRef<string | null>(null)
   const dragRef = useRef<TimelineDragController>(new TimelineDragController())
   const pendingRafRef = useRef<number | null>(null)
+  const paintingRef = useRef(false)
 
   const projectId = activeProject?.id ?? null
   const mediaMissing = activeProject?.media?.missing ?? false
@@ -81,7 +109,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     const layout = computeTrackLayout(hts)
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     const w = Math.max(100, sizeRef.current.width)
-    const h = Math.max(120, sizeRef.current.height, layout.totalHeight)
+    // Exactly the visible height: a taller canvas would be squashed and clicks would miss.
+    const h = sizeRef.current.height || 120
 
     const targetW = Math.floor(w * dpr)
     const targetH = Math.floor(h * dpr)
@@ -98,13 +127,36 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     const durationMs = resolveDurationMs()
 
     // Keep playhead in view when Follow is enabled (mutating scrollMsRef directly: 0 React re-renders)
-    if (ui.follow && !dragRef.current.isDragging() && dragRef.current.getActiveKind() !== 'pan') {
-      const visibleMs = (w / Math.max(15, ui.pps)) * 1000
+    if (
+      ui.follow &&
+      !dragRef.current.isDragging() &&
+      dragRef.current.getActiveKind() !== 'pan' &&
+      !zoomBarDragRef.current
+    ) {
+      const visibleMs = (w / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
       if (playback.isPlaying) {
         if (currentMs < scrollMsRef.current || currentMs > scrollMsRef.current + visibleMs * 0.92) {
           scrollMsRef.current = Math.max(0, currentMs - visibleMs * 0.2)
         }
       }
+    }
+
+    // Clamp scroll within song bounds so zooming out doesn't strand the viewport in empty space
+    const maxScroll = maxTimelineScrollMs(durationMs, w, ui.pps)
+    if (scrollMsRef.current > maxScroll) {
+      scrollMsRef.current = maxScroll
+    }
+
+    // Update bottom horizontal scroll/zoom bar directly via DOM refs (0 React re-renders at 120fps)
+    const barGeo = computeZoomBarGeometry(scrollMsRef.current, w, ui.pps, durationMs, currentMs)
+    const thumbEl = zoomBarThumbRef.current
+    if (thumbEl) {
+      thumbEl.style.left = `${barGeo.leftPct}%`
+      thumbEl.style.width = `${barGeo.widthPct}%`
+    }
+    const phEl = zoomBarPlayheadRef.current
+    if (phEl) {
+      phEl.style.left = `${barGeo.playheadPct}%`
     }
 
     renderTimeline(ctx, {
@@ -127,6 +179,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       rangeEndIdx: editor.rangeEndIdx,
       audioPeaks: audioPeaksRef.current,
       vocalsPeaks: vocalsPeaksRef.current,
+      audioNote: audioNoteRef.current,
+      vocalsNote: vocalsNoteRef.current,
       hasMedia: Boolean(project.activeProject?.media && !project.activeProject.media.missing),
       hasVocals: project.hasVocals,
       holdTPreview: ui.holdTPreview,
@@ -137,7 +191,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   }, [])
 
   const scheduleDraw = useCallback(() => {
-    if (pendingRafRef.current !== null) return
+    // While the song plays, every picture is painted anyway.
+    if (pendingRafRef.current !== null || paintingRef.current) return
     pendingRafRef.current = requestAnimationFrame(() => {
       pendingRafRef.current = null
       drawFrame()
@@ -159,19 +214,40 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     scheduleDraw()
   }, [heights, scheduleDraw])
 
-  // Fit song duration to timeline viewport width when Fit button is clicked
+  /** A long song may zoom out further, until all of it is visible. */
+  const updateLowestZoom = useCallback(() => {
+    useUiStore.getState().setMinPps(lowestZoom(resolveDurationMs(), sizeRef.current.width))
+  }, [])
+
+  const fitTimelineToWidth = useCallback(() => {
+    const w = sizeRef.current.width
+    const durationMs = resolveDurationMs()
+    if (w <= 0 || durationMs <= 0) return
+    updateLowestZoom()
+    const targetPps = zoomToFit(durationMs, w)
+    lastPpsRef.current = targetPps
+    scrollMsRef.current = 0
+    useUiStore.getState().setPps(targetPps)
+    scheduleDraw()
+  }, [scheduleDraw, updateLowestZoom])
+
+  // Fit song duration to timeline viewport width when Fit button or shortcut is triggered
   const lastFitNonceRef = useRef(fitNonce)
   useEffect(() => {
     if (fitNonce === lastFitNonceRef.current) return
     lastFitNonceRef.current = fitNonce
-    const w = sizeRef.current.width
-    const durationMs = resolveDurationMs()
-    if (w <= 0 || durationMs <= 0) return
-    const targetPps = Math.max(15, Math.min(400, Math.round(((w - 32) / durationMs) * 1000)))
-    useUiStore.getState().setPps(targetPps)
-    scrollMsRef.current = 0
-    scheduleDraw()
-  }, [fitNonce, scheduleDraw])
+    fitTimelineToWidth()
+  }, [fitNonce, fitTimelineToWidth])
+
+  const lastStoreFitNonceRef = useRef(useUiStore.getState().fitTimelineNonce)
+  useEffect(() => {
+    return useUiStore.subscribe((state) => {
+      if (state.fitTimelineNonce !== lastStoreFitNonceRef.current) {
+        lastStoreFitNonceRef.current = state.fitTimelineNonce
+        fitTimelineToWidth()
+      }
+    })
+  }, [fitTimelineToWidth])
 
   // Fetch binary .peaks.bin for audio & vocals stems
   useEffect(() => {
@@ -183,36 +259,31 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     }
 
     const controller = new AbortController()
-
-    fetch(peaksUrl(mediaServerPort, projectId, 'audio'), { signal: controller.signal })
-      .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .then((buf) => {
-        audioPeaksRef.current = buf ? decodePeaksBuffer(buf) : null
-        scheduleDraw()
-      })
-      .catch(() => {
-        audioPeaksRef.current = null
-        scheduleDraw()
-      })
-
-    if (hasVocals) {
-      fetch(peaksUrl(mediaServerPort, projectId, 'vocals'), { signal: controller.signal })
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .then((buf) => {
-          vocalsPeaksRef.current = buf ? decodePeaksBuffer(buf) : null
-          scheduleDraw()
-        })
-        .catch(() => {
-          vocalsPeaksRef.current = null
-          scheduleDraw()
-        })
-    } else {
-      vocalsPeaksRef.current = null
+    const load = (
+      src: 'audio' | 'vocals',
+      peaks: { current: Float32Array | null },
+      note: { current: string | null },
+    ) => {
+      peaks.current = null
+      note.current = 'Reading the sound…'
       scheduleDraw()
+      fetch(peaksUrl(mediaServerPort, projectId, src), { signal: controller.signal })
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .catch(() => null)
+        .then((buf) => {
+          if (controller.signal.aborted) return
+          peaks.current = buf && buf.byteLength > 0 ? decodePeaksBuffer(buf) : null
+          note.current = "The sound of this file can't be shown"
+          scheduleDraw()
+        })
     }
+    load('audio', audioPeaksRef, audioNoteRef)
+    if (hasVocals) load('vocals', vocalsPeaksRef, vocalsNoteRef)
+    else vocalsPeaksRef.current = null
 
     return () => controller.abort()
-  }, [projectId, mediaServerPort, hasMedia, hasVocals, scheduleDraw])
+    // A new song file has another wave.
+  }, [projectId, mediaServerPort, hasMedia, hasVocals, mediaVersion, scheduleDraw])
 
   // Observe container dimensions without triggering per-frame React re-renders
   useEffect(() => {
@@ -225,19 +296,20 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
         width: Math.max(100, Math.floor(rect.width)),
         height: Math.max(120, Math.floor(rect.height)),
       }
+      updateLowestZoom()
       scheduleDraw()
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [scheduleDraw])
+  }, [scheduleDraw, updateLowestZoom])
 
   // Subscribe to imperative clock + store changes
   useEffect(() => {
     const unsubClock = usePlaybackStore.getState().subscribeClock((ms) => {
       const ui = useUiStore.getState()
-      if (ui.follow && !dragRef.current.isDragging()) {
+      if (ui.follow && !dragRef.current.isDragging() && !zoomBarDragRef.current) {
         const w = sizeRef.current.width
-        const visibleMs = (w / Math.max(15, ui.pps)) * 1000
+        const visibleMs = (w / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
         if (ms < scrollMsRef.current || ms > scrollMsRef.current + visibleMs * 0.92) {
           scrollMsRef.current = Math.max(0, ms - visibleMs * 0.2)
         }
@@ -246,8 +318,24 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     })
 
     const unsubEditor = useEditorStore.subscribe(() => scheduleDraw())
-    const unsubUi = useUiStore.subscribe(() => scheduleDraw())
+    const unsubUi = useUiStore.subscribe((state) => {
+      if (state.pps !== lastPpsRef.current) {
+        const playback = usePlaybackStore.getState()
+        scrollMsRef.current = computeAnchoredScrollMs({
+          oldPps: lastPpsRef.current,
+          newPps: state.pps,
+          scrollMs: scrollMsRef.current,
+          viewportWidth: sizeRef.current.width,
+          durationMs: resolveDurationMs(),
+          playheadMs: playback.getClockMs(),
+          isPlaying: playback.isPlaying,
+        })
+        lastPpsRef.current = state.pps
+      }
+      scheduleDraw()
+    })
     const unsubPlayback = usePlaybackStore.subscribe((state, prev) => {
+      if (state.durationMs !== prev.durationMs) updateLowestZoom()
       if (state.loopRange !== prev.loopRange || state.durationMs !== prev.durationMs) {
         scheduleDraw()
       }
@@ -266,26 +354,31 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       unsubPlayback()
       unsubProject()
     }
-  }, [scheduleDraw])
+  }, [scheduleDraw, updateLowestZoom])
 
   // Continuous 120fps rAF draw loop while playing
   useEffect(() => {
     if (!isPlaying) return
     let rafId = 0
+    paintingRef.current = true
     const tick = () => {
       drawFrame()
       rafId = requestAnimationFrame(tick)
     }
     rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
-  }, [isPlaying, drawFrame])
+    return () => {
+      cancelAnimationFrame(rafId)
+      paintingRef.current = false
+      scheduleDraw()
+    }
+  }, [isPlaying, drawFrame, scheduleDraw])
 
   // Escape cancels any active drag transaction and restores baselineDoc
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && dragRef.current.isDragging()) {
         if (dragRef.current.cancel()) {
-          setCursorStyle(useUiStore.getState().activeTool === 'hand' ? 'grab' : 'default')
+          setCursorStyle('default')
           scheduleDraw()
         }
       }
@@ -305,15 +398,25 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       const durationMs = resolveDurationMs()
       const oldPps = ui.pps
 
-      if (e.ctrlKey || e.metaKey) {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
         const rect = canvas.getBoundingClientRect()
         const anchorX = e.clientX - rect.left
-        const anchorMs = scrollMsRef.current + (anchorX / oldPps) * 1000
-        const factor = e.deltaY < 0 ? 1.15 : 0.87
-        const nextPps = Math.max(15, Math.min(600, Math.round(oldPps * factor)))
+        const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18
+        const nextPps = clampTimelinePps(oldPps * factor, ui.minPps)
         if (nextPps !== oldPps) {
+          const playback = usePlaybackStore.getState()
+          scrollMsRef.current = computeAnchoredScrollMs({
+            oldPps,
+            newPps: nextPps,
+            scrollMs: scrollMsRef.current,
+            viewportWidth: sizeRef.current.width,
+            durationMs,
+            playheadMs: playback.getClockMs(),
+            isPlaying: playback.isPlaying,
+            cursorX: anchorX,
+          })
+          lastPpsRef.current = nextPps
           ui.setPps(nextPps)
-          scrollMsRef.current = Math.max(0, anchorMs - (anchorX / nextPps) * 1000)
           scheduleDraw()
         }
         return
@@ -327,7 +430,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
           ? e.deltaX
           : e.deltaY
       const shiftMs = (delta / oldPps) * 1000 * 0.9
-      scrollMsRef.current = Math.max(0, Math.min(durationMs, scrollMsRef.current + shiftMs))
+      const maxScroll = maxTimelineScrollMs(durationMs, sizeRef.current.width, oldPps)
+      scrollMsRef.current = Math.max(0, Math.min(maxScroll, scrollMsRef.current + shiftMs))
       scheduleDraw()
     }
 
@@ -370,6 +474,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   )
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Taking hold of the timeline changes the selection before a text box loses the focus.
+    commitTyping()
     const params = buildDragParams(e)
     if (!params) return
     const result = dragRef.current.pointerDown(params)
@@ -396,11 +502,7 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
 
     // Update hover cursor
     const ui = useUiStore.getState()
-    if (ui.activeTool === 'hand') {
-      setCursorStyle('grab')
-      return
-    }
-    if (ui.activeTool === 'razor') {
+    if (ui.activeTool === 'split') {
       setCursorStyle('crosshair')
       return
     }
@@ -429,8 +531,11 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
+    const kind = dragRef.current.getActiveKind()
     if (dragRef.current.pointerUp()) {
-      setCursorStyle(useUiStore.getState().activeTool === 'hand' ? 'grab' : 'default')
+      if (kind?.startsWith('word_') || kind === 'parked_chip') showEditPanel('word')
+      else if (kind?.startsWith('line_')) showEditPanel('line')
+      setCursorStyle('default')
       scheduleDraw()
     }
   }
@@ -476,21 +581,19 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
       if (!w) return
       if (w._parked) {
         editor.mutateDoc((d) => unparkWordAt(d, hit.lineIdx!, hit.wordIdx!, hit.timeMs), {
-          label: 'Place parked word',
+          label: 'Place word',
           selection: { selectedLineIdx: hit.lineIdx, selectedWordIdx: hit.wordIdx },
         })
         return
       }
       const endMs = getWordEffectiveEnd(line, hit.wordIdx)
       editor.selectWord(hit.lineIdx, hit.wordIdx)
-      playback.seekTo(w.start_ms)
-      soundEngine.auditionSpan(w.start_ms, endMs)
+      usePlaybackStore.getState().playSpan(w.start_ms, endMs)
       return
     }
 
     editor.selectLine(hit.lineIdx, null)
-    playback.seekTo(line.start_ms)
-    soundEngine.auditionSpan(line.start_ms, line.end_ms)
+    usePlaybackStore.getState().playSpan(line.start_ms, line.end_ms)
   }
 
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -563,7 +666,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     }
 
     if (hit.lineIdx != null) {
-      editor.selectLine(hit.lineIdx, null)
+      const [first, last] = getActionLines(hit.lineIdx)
+      if (first === last) editor.selectLine(hit.lineIdx, null)
       ui.openContextMenu({
         kind: 'line',
         x: e.clientX,
@@ -582,71 +686,146 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     })
   }
 
-  const handleDragOver = (e: React.DragEvent<HTMLCanvasElement>) => {
-    if (e.dataTransfer.types.includes('application/x-tunetext-word')) {
-      e.preventDefault()
-      e.dataTransfer.dropEffect = 'move'
-    }
-  }
-
-  const handleDrop = (e: React.DragEvent<HTMLCanvasElement>) => {
-    const raw = e.dataTransfer.getData('application/x-tunetext-word')
-    if (!raw) return
+  const startZoomBarDrag = (
+    mode: 'pan' | 'left' | 'right',
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    e.stopPropagation()
     e.preventDefault()
-
-    let payload: { lineIdx?: number; wordIdx?: number }
-    try {
-      payload = JSON.parse(raw) as { lineIdx?: number; wordIdx?: number }
-    } catch {
-      return
-    }
-    const { lineIdx, wordIdx } = payload
-    if (typeof lineIdx !== 'number' || typeof wordIdx !== 'number') return
-
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const localX = e.clientX - rect.left
+    const track = zoomBarTrackRef.current
+    if (!track) return
+    const rect = track.getBoundingClientRect()
     const ui = useUiStore.getState()
     const durationMs = resolveDurationMs()
-    const targetMs = Math.max(
-      0,
-      Math.min(durationMs, Math.round(scrollMsRef.current + (localX / ui.pps) * 1000)),
-    )
+    const visibleMs = (sizeRef.current.width / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
 
-    const editor = useEditorStore.getState()
-    const word = editor.doc?.lines[lineIdx]?.words?.[wordIdx]
-    if (!word) return
-
-    if (word._parked) {
-      editor.mutateDoc((d) => unparkWordAt(d, lineIdx, wordIdx, targetMs), {
-        label: 'Place word from WordBank',
-        selection: { selectedLineIdx: lineIdx, selectedWordIdx: wordIdx },
-      })
-    } else {
-      editor.mutateDoc((d) => moveWord(d, lineIdx, wordIdx, targetMs), {
-        label: 'Move word from WordBank',
-        selection: { selectedLineIdx: lineIdx, selectedWordIdx: wordIdx },
-      })
+    zoomBarDragRef.current = {
+      mode,
+      startClientX: e.clientX,
+      startScrollMs: scrollMsRef.current,
+      startVisibleMs: visibleMs,
+      durationMs,
+      trackWidth: Math.max(40, rect.width),
     }
+
+    const onMove = (ev: PointerEvent) => {
+      const drag = zoomBarDragRef.current
+      if (!drag) return
+      const deltaPx = ev.clientX - drag.startClientX
+      const deltaMs = (deltaPx / drag.trackWidth) * drag.durationMs
+
+      if (drag.mode === 'pan') {
+        const maxScroll = maxTimelineScrollMs(
+          drag.durationMs,
+          sizeRef.current.width,
+          useUiStore.getState().pps,
+        )
+        scrollMsRef.current = Math.max(0, Math.min(maxScroll, drag.startScrollMs + deltaMs))
+        scheduleDraw()
+        return
+      }
+
+      const next = computeZoomFromEdgeDrag({
+        edge: drag.mode,
+        startScrollMs: drag.startScrollMs,
+        startVisibleMs: drag.startVisibleMs,
+        deltaMs,
+        viewportWidth: sizeRef.current.width,
+        durationMs: drag.durationMs,
+      })
+      scrollMsRef.current = next.scrollMs
+      if (next.pps !== lastPpsRef.current) {
+        lastPpsRef.current = next.pps
+        useUiStore.getState().setPps(next.pps)
+      }
+      scheduleDraw()
+    }
+
+    const onUp = () => {
+      zoomBarDragRef.current = null
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const handleZoomBarTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const track = zoomBarTrackRef.current
+    if (!track) return
+    const rect = track.getBoundingClientRect()
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)))
+    const durationMs = resolveDurationMs()
+    const ui = useUiStore.getState()
+    const visibleMs = (sizeRef.current.width / Math.max(MIN_TIMELINE_PPS, ui.pps)) * 1000
+    const maxScroll = maxTimelineScrollMs(durationMs, sizeRef.current.width, ui.pps)
+    scrollMsRef.current = Math.max(0, Math.min(maxScroll, pct * durationMs - visibleMs * 0.5))
     scheduleDraw()
+    startZoomBarDrag('pan', e)
   }
 
   return (
-    <div ref={containerRef} className="relative min-w-0 flex-1 overflow-hidden bg-[#161616]">
-      <canvas
-        ref={canvasRef}
-        style={{ cursor: cursorStyle }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
-        onDoubleClick={handleDoubleClick}
-        onContextMenu={handleContextMenu}
-        onDragOver={handleDragOver}
-        onDrop={handleDrop}
-        className="block size-full"
-      />
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#161616]">
+      <div ref={containerRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#161616]">
+        <canvas
+          ref={canvasRef}
+          style={{ cursor: cursorStyle }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onDoubleClick={handleDoubleClick}
+          onContextMenu={handleContextMenu}
+          className="block size-full"
+        />
+      </div>
+
+      {/* Premiere-style Horizontal Scroll & Zoom Bar (drag middle to pan, drag ends to zoom) */}
+      <div
+        ref={zoomBarTrackRef}
+        role="group"
+        aria-label="Timeline horizontal zoom and scroll bar"
+        onPointerDown={handleZoomBarTrackPointerDown}
+        onDoubleClick={fitTimelineToWidth}
+        title="Drag bar to pan · Drag left/right handles to zoom horizontally · Double-click to Fit"
+        className="relative h-4 w-full shrink-0 cursor-pointer border-t border-[#303030] bg-[#141414] select-none"
+      >
+        {/* Playhead position indicator across full song */}
+        <div
+          ref={zoomBarPlayheadRef}
+          className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] bg-playhead/80"
+          style={{ left: '0%' }}
+        />
+
+        {/* Draggable viewport thumb with left/right horizontal zoom handles */}
+        <div
+          ref={zoomBarThumbRef}
+          onPointerDown={(e) => startZoomBarDrag('pan', e)}
+          className="group/thumb absolute top-[2px] bottom-[2px] flex cursor-grab items-center justify-between rounded-full border border-[#444444] bg-[#2B2B2B]/90 transition-colors hover:border-[#5C5C5C] hover:bg-[#353535] active:cursor-grabbing"
+          style={{ left: '0%', width: '100%' }}
+        >
+          <div
+            role="slider"
+            aria-label="Zoom timeline from left edge"
+            onPointerDown={(e) => startZoomBarDrag('left', e)}
+            className="flex h-full w-3 shrink-0 cursor-ew-resize items-center justify-center rounded-l-full"
+          >
+            <span className="size-1.5 rounded-full bg-muted-foreground/80 group-hover/thumb:bg-foreground" />
+          </div>
+          <div className="h-[2px] flex-1 rounded-full bg-muted-foreground/20" />
+          <div
+            role="slider"
+            aria-label="Zoom timeline from right edge"
+            onPointerDown={(e) => startZoomBarDrag('right', e)}
+            className="flex h-full w-3 shrink-0 cursor-ew-resize items-center justify-center rounded-r-full"
+          >
+            <span className="size-1.5 rounded-full bg-muted-foreground/80 group-hover/thumb:bg-foreground" />
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

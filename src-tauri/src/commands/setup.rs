@@ -33,12 +33,7 @@ pub fn get_media_server_port(state: State<'_, AppState>) -> u16 {
 
 #[tauri::command]
 pub fn get_engine_status(state: State<'_, AppState>) -> EngineStatus {
-    let settings = state
-        .settings
-        .read()
-        .map(|s| s.clone())
-        .unwrap_or_default();
-    state.supervisor.current_status(&settings)
+    state.supervisor.current_status()
 }
 
 #[tauri::command]

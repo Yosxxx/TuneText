@@ -22,6 +22,25 @@ export interface TrackHeights {
   parked: number
 }
 
+/**
+ * Shrink the tracks evenly when the panel is too short for them, so every row stays visible
+ * and the labels, the drawing and the click areas keep using the same numbers.
+ */
+export function fitTrackHeights(heights: TrackHeights, available: number): TrackHeights {
+  const tracks = heights.audio + heights.vocals + heights.lines + heights.words + heights.parked
+  const room = available - heights.ruler
+  if (available <= 0 || tracks <= room) return heights
+  const scale = Math.max(0.5, room / tracks)
+  return {
+    ruler: heights.ruler,
+    audio: Math.floor(heights.audio * scale),
+    vocals: Math.floor(heights.vocals * scale),
+    lines: Math.floor(heights.lines * scale),
+    words: Math.floor(heights.words * scale),
+    parked: Math.floor(heights.parked * scale),
+  }
+}
+
 export interface TrackLayout {
   rulerY: number
   audioY: number
@@ -49,6 +68,31 @@ export function computeTrackLayout(heights: TrackHeights): TrackLayout {
   return { rulerY, audioY, vocalsY, linesY, wordsY, parkedY, totalHeight: y }
 }
 
+/** Height of the Words row while lines overlap and it shows two rows of words. */
+export const TWO_LANE_WORDS_HEIGHT = 56
+
+/** Where a line's words are drawn and clicked. Overlapping lines get a row each. */
+export function getWordLane(
+  heights: TrackHeights,
+  layout: TrackLayout,
+  hasAnySubLane: boolean,
+  subLane: 0 | 1,
+): { y: number; height: number } {
+  if (!hasAnySubLane) {
+    const pad = 4
+    return { y: layout.wordsY + pad, height: Math.max(18, heights.words - pad * 2) }
+  }
+  const pad = 3
+  const height = Math.max(8, Math.floor((heights.words - pad * 3) / 2))
+  return { y: layout.wordsY + pad + subLane * (height + pad), height }
+}
+
+/** Zoomed out this far, the words of a line are drawn as one block and cannot be grabbed. */
+export function wordsAreOneBlock(line: Line, pps: number): boolean {
+  const count = line.words?.length ?? 0
+  return count > 1 && (((line.end_ms - line.start_ms) / 1000) * pps) / count < MIN_WORD_PX
+}
+
 export interface TimelineRenderState {
   width: number
   height: number
@@ -69,6 +113,9 @@ export interface TimelineRenderState {
   rangeEndIdx: number | null
   audioPeaks: Float32Array | null
   vocalsPeaks: Float32Array | null
+  /** Shown while there is no wave to draw: it is still loading, or could not be read. */
+  audioNote: string | null
+  vocalsNote: string | null
   hasMedia: boolean
   hasVocals: boolean
   holdTPreview: HoldTPreview | null
@@ -88,6 +135,37 @@ const BG_PARKED = '#161616'
 const LANE_DIVIDER = '#303030'
 const RULER_LABEL_COLOR = 'rgba(230, 230, 230, 0.72)'
 
+const LINE_COLORS = {
+  main: {
+    fill: 'rgba(37, 99, 235, 0.28)',
+    fillSelected: 'rgba(37, 99, 235, 0.46)',
+    stroke: 'rgba(37, 99, 235, 0.84)',
+    strokeSelected: '#93C5FD',
+    text: 'rgba(235, 238, 248, 0.92)',
+  },
+  bg: {
+    fill: 'rgba(99, 102, 241, 0.24)',
+    fillSelected: 'rgba(99, 102, 241, 0.42)',
+    stroke: 'rgba(99, 102, 241, 0.80)',
+    strokeSelected: '#A5B4FC',
+    text: 'rgba(235, 238, 248, 0.92)',
+  },
+  /** Nobody has timed this line yet: its place in the song is only a guess. */
+  guess: {
+    fill: 'rgba(150, 150, 150, 0.12)',
+    fillSelected: 'rgba(150, 150, 150, 0.30)',
+    stroke: 'rgba(150, 150, 150, 0.45)',
+    strokeSelected: 'rgba(210, 210, 210, 0.90)',
+    text: 'rgba(200, 200, 200, 0.65)',
+  },
+}
+
+const MAX_PEAKS_PER_BAR = 128
+/** Narrower than this on average, single words are only noise: the line gets one block instead. */
+const MIN_WORD_PX = 4
+/** Narrower lines are drawn as a plain mark. */
+const MIN_LINE_PX = 5
+
 function chooseTickStepMs(pps: number): { major: number; minor: number } {
   const candidates = [
     { major: 50, minor: 10 },
@@ -100,6 +178,11 @@ function chooseTickStepMs(pps: number): { major: number; minor: number } {
     { major: 10000, minor: 2000 },
     { major: 30000, minor: 5000 },
     { major: 60000, minor: 10000 },
+    { major: 120000, minor: 30000 },
+    { major: 300000, minor: 60000 },
+    { major: 600000, minor: 120000 },
+    { major: 1800000, minor: 300000 },
+    { major: 3600000, minor: 600000 },
   ]
   for (const c of candidates) {
     if ((c.major / 1000) * pps >= 72) return c
@@ -144,6 +227,8 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     rangeEndIdx,
     audioPeaks,
     vocalsPeaks,
+    audioNote,
+    vocalsNote,
     hasMedia,
     hasVocals,
     holdTPreview,
@@ -203,7 +288,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   // 1. Adaptive Time Ruler + subtle vertical grid
   const { major, minor } = chooseTickStepMs(pps)
   const firstMinor = Math.floor(visibleStartMs / minor) * minor
-  ctx.font = '10px "JetBrains Mono", ui-monospace, monospace'
+  ctx.font = '11px "JetBrains Mono", ui-monospace, monospace'
   ctx.textBaseline = 'top'
 
   for (let t = Math.max(0, firstMinor); t <= visibleEndMs + minor; t += minor) {
@@ -232,10 +317,10 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   // 2. Mix & Vocals Waveforms
   const drawWaveform = (
     peaks: Float32Array | null,
+    note: string | null,
     y: number,
     laneH: number,
     color: string,
-    seedOffset: number,
     active: boolean,
   ) => {
     const midY = y + laneH / 2
@@ -244,36 +329,39 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     ctx.fillRect(0, Math.round(midY), w, 1)
 
     if (!active) return
+    if (!peaks) {
+      // Never draw a wave that does not come from the song.
+      if (note) {
+        ctx.font = '500 11px "Inter", "Segoe UI", sans-serif'
+        ctx.fillStyle = 'rgba(200, 200, 200, 0.6)'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(note, 10, midY - 9)
+      }
+      return
+    }
 
     ctx.fillStyle = color
     const stepPx = 2
     for (let px = 0; px < w; px += stepPx) {
       const tMs = visibleStartMs + (px / pps) * 1000
-      if (tMs < 0 || tMs > durationMs) continue
+      if (tMs < 0 || tMs > durationMs || tMs >= peaks.length) continue
 
       let amp = 0
-      if (peaks && peaks.length > 0) {
+      if (peaks.length > 0) {
         const idx = Math.min(peaks.length - 1, Math.max(0, Math.floor(tMs)))
         const nextTMs = visibleStartMs + ((px + stepPx) / pps) * 1000
         const idxEnd = Math.min(peaks.length - 1, Math.max(idx, Math.floor(nextTMs)))
-        if (idxEnd > idx && idxEnd - idx <= 256) {
+        if (idxEnd > idx) {
           let peakMax = 0
-          for (let k = idx; k <= idxEnd; k++) {
+          // Far zoomed out, a look at some of the values shows the same wave.
+          const step = Math.max(1, Math.floor((idxEnd - idx) / MAX_PEAKS_PER_BAR))
+          for (let k = idx; k <= idxEnd; k += step) {
             if (peaks[k] > peakMax) peakMax = peaks[k]
           }
           amp = Math.max(0, Math.min(1, peakMax))
         } else {
           amp = Math.max(0, Math.min(1, peaks[idx]))
         }
-      } else {
-        // Safe procedural fallback preview when .peaks.bin is unavailable
-        const s = tMs / 1000
-        const env =
-          0.35 +
-          0.35 * Math.abs(Math.sin(s * 1.9 + seedOffset)) +
-          0.25 * Math.abs(Math.sin(s * 7.3 + seedOffset * 2.1))
-        const detail = 0.4 + 0.6 * Math.abs(Math.sin(s * 23.1 + seedOffset))
-        amp = Math.min(0.92, env * detail * (seedOffset > 0 ? 0.72 : 0.82))
       }
 
       const barH = Math.max(1.5, amp * maxAmp * 2)
@@ -283,18 +371,18 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
 
   drawWaveform(
     audioPeaks,
+    audioNote,
     layout.audioY,
     heights.audio,
     'rgba(56, 189, 248, 0.78)',
-    0,
     hasMedia,
   )
   drawWaveform(
     vocalsPeaks,
+    vocalsNote,
     layout.vocalsY,
     heights.vocals,
     hasVocals ? 'rgba(52, 211, 153, 0.78)' : 'rgba(52, 211, 153, 0.22)',
-    1.7,
     hasVocals,
   )
 
@@ -347,22 +435,19 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     const issueSev = lineIssueMap.get(i)
 
     ctx.save()
-    ctx.fillStyle = isBg
-      ? isSelected
-        ? 'rgba(99, 102, 241, 0.42)'
-        : 'rgba(99, 102, 241, 0.24)'
-      : isSelected
-        ? 'rgba(37, 99, 235, 0.46)'
-        : 'rgba(37, 99, 235, 0.28)'
-    ctx.strokeStyle = isBg
-      ? isSelected
-        ? '#A5B4FC'
-        : 'rgba(99, 102, 241, 0.80)'
-      : isSelected
-        ? '#93C5FD'
-        : 'rgba(37, 99, 235, 0.84)'
+    const isGuess = line._untimed === true
+    const colors = LINE_COLORS[isGuess ? 'guess' : isBg ? 'bg' : 'main']
+    // Zoomed out far, borders would run together into one bright bar.
+    if (x2 - x1 < MIN_LINE_PX) {
+      ctx.fillStyle = isSelected ? colors.strokeSelected : colors.stroke
+      ctx.fillRect(x1, clipY, isSelected ? 2 : Math.max(0.5, (x2 - x1) * 0.6), laneSlotH)
+      ctx.restore()
+      continue
+    }
+    ctx.fillStyle = isSelected ? colors.fillSelected : colors.fill
+    ctx.strokeStyle = isSelected ? colors.strokeSelected : colors.stroke
     ctx.lineWidth = isSelected ? 1.5 : 1
-    if (isBg) ctx.setLineDash([4, 2])
+    if (isBg || isGuess) ctx.setLineDash([4, 2])
 
     ctx.beginPath()
     ctx.roundRect(x1, clipY, clipW, laneSlotH, 3)
@@ -390,7 +475,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
       ctx.rect(x1 + 4, clipY, clipW - (issueSev ? 14 : 8), laneSlotH)
       ctx.clip()
       ctx.font = '500 11px "Inter", "Segoe UI", sans-serif'
-      ctx.fillStyle = isSelected ? '#FFFFFF' : 'rgba(235, 238, 248, 0.92)'
+      ctx.fillStyle = isSelected ? '#FFFFFF' : colors.text
       ctx.textBaseline = 'middle'
       ctx.fillText(line.text, x1 + 6, clipY + laneSlotH / 2)
     }
@@ -398,8 +483,6 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   }
 
   // 4. Words Track + Breath-Gap Hatch Connectors + Parked Row
-  const wordPad = 4
-  const wordH = Math.max(18, heights.words - wordPad * 2)
   const parkedPad = 4
   const parkedH = Math.max(16, heights.parked - parkedPad * 2)
 
@@ -407,6 +490,17 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     const line = lines[li]
     if (line.end_ms < visibleStartMs - 2000 || line.start_ms > visibleEndMs + 2000) continue
     const words = line.words ?? []
+    const { y: wy, height: wordH } = getWordLane(heights, layout, hasAnySubLane, subLanes[li] ?? 0)
+
+    const lineX = msToX(line.start_ms)
+    const lineW = msToX(line.end_ms) - lineX
+    if (wordsAreOneBlock(line, pps)) {
+      if (words.some((w) => !w._parked)) {
+        ctx.fillStyle = selectedLineIdx === li ? 'rgba(16, 185, 129, 0.7)' : 'rgba(16, 185, 129, 0.4)'
+        ctx.fillRect(lineX, wy, Math.max(1, lineW - 1), wordH)
+      }
+      continue
+    }
 
     for (let wi = 0; wi < words.length; wi++) {
       const word = words[wi]
@@ -424,7 +518,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
         ctx.fill()
         ctx.stroke()
 
-        ctx.font = '500 10px "Inter", sans-serif'
+        ctx.font = '500 11px "Inter", sans-serif'
         ctx.fillStyle = '#F3E8FF'
         ctx.textBaseline = 'middle'
         ctx.fillText(word.text.trim(), px + 5, layout.parkedY + parkedPad + parkedH / 2)
@@ -448,7 +542,6 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
 
       const isSel = selectedLineIdx === li && selectedWordIdx === wi
       const wordIssueSev = wordIssueMap.get(`${li}:${wi}`)
-      const wy = layout.wordsY + wordPad
 
       // Explicit breath-gap hatch connector when word.end_ms < nextBoundary
       if (word.end_ms != null && word.end_ms < nextBoundary - 4) {
@@ -493,7 +586,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
         ctx.beginPath()
         ctx.rect(x1 + 3, wy, cw - 6, wordH)
         ctx.clip()
-        ctx.font = '500 10.5px "Inter", sans-serif'
+        ctx.font = '500 11px "Inter", sans-serif'
         ctx.fillStyle = isSel ? '#FFFFFF' : 'rgba(232, 248, 240, 0.94)'
         ctx.textBaseline = 'middle'
         ctx.fillText(word.text.trim(), x1 + 5, wy + wordH / 2)
@@ -506,7 +599,12 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   if (holdTPreview) {
     const px1 = msToX(holdTPreview.startMs)
     const px2 = Math.max(px1 + 4, msToX(currentMs))
-    const wy = layout.wordsY + wordPad
+    const { y: wy, height: wordH } = getWordLane(
+      heights,
+      layout,
+      hasAnySubLane,
+      subLanes[holdTPreview.lineIdx] ?? 0,
+    )
     ctx.save()
     ctx.fillStyle = 'rgba(250, 204, 21, 0.22)'
     ctx.strokeStyle = '#FACC15'

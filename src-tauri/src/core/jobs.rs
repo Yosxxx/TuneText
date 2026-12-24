@@ -1,3 +1,4 @@
+use crate::core::logger;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,7 +47,6 @@ pub struct EngineStatus {
     pub device: String,
     pub model: Option<String>,
     pub vram_mb: Option<u64>,
-    pub nvenc_available: bool,
     pub ffmpeg_path: Option<String>,
 }
 
@@ -105,6 +105,15 @@ impl JobManager {
             guard.insert(id, managed);
         }
 
+        logger::log_event(
+            "INFO",
+            "job",
+            &format!(
+                "created id={} kind={} project={} step={}",
+                info.id, info.kind, info.project_id, info.step
+            ),
+        );
+
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &info);
         }
@@ -155,7 +164,7 @@ impl JobManager {
         result: Option<serde_json::Value>,
         app: Option<&AppHandle>,
     ) {
-        let updated = {
+        let (updated, transitioned) = {
             let Ok(mut guard) = self.jobs.write() else {
                 return;
             };
@@ -163,13 +172,26 @@ impl JobManager {
                 return;
             };
             job.info.elapsed_sec = job.started_at.elapsed().as_secs_f64();
+            let mut transitioned = false;
             if job.info.status == JobStatus::Running {
                 job.info.status = JobStatus::Done;
                 job.info.progress = 1.0;
                 job.info.result = result;
+                transitioned = true;
             }
-            job.info.clone()
+            (job.info.clone(), transitioned)
         };
+
+        if transitioned {
+            logger::log_event(
+                "INFO",
+                "job",
+                &format!(
+                    "done id={} kind={} project={} elapsed={:.2}s",
+                    updated.id, updated.kind, updated.project_id, updated.elapsed_sec
+                ),
+            );
+        }
 
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &updated);
@@ -177,7 +199,7 @@ impl JobManager {
     }
 
     pub fn fail_job(&self, job_id: &str, error: impl Into<String>, app: Option<&AppHandle>) {
-        let updated = {
+        let (updated, transitioned) = {
             let Ok(mut guard) = self.jobs.write() else {
                 return;
             };
@@ -185,12 +207,28 @@ impl JobManager {
                 return;
             };
             job.info.elapsed_sec = job.started_at.elapsed().as_secs_f64();
+            let mut transitioned = false;
             if job.info.status == JobStatus::Running {
                 job.info.status = JobStatus::Error;
                 job.info.error = Some(error.into());
+                transitioned = true;
             }
-            job.info.clone()
+            (job.info.clone(), transitioned)
         };
+
+        if transitioned {
+            logger::log_event(
+                "ERROR",
+                "job",
+                &format!(
+                    "error id={} kind={} project={} err={}",
+                    updated.id,
+                    updated.kind,
+                    updated.project_id,
+                    updated.error.as_deref().unwrap_or("")
+                ),
+            );
+        }
 
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &updated);
@@ -198,7 +236,7 @@ impl JobManager {
     }
 
     pub fn cancel_job(&self, job_id: &str, app: Option<&AppHandle>) -> Result<(), String> {
-        let updated = {
+        let (updated, transitioned) = {
             let Ok(mut guard) = self.jobs.write() else {
                 return Err("Job manager lock poisoned".to_string());
             };
@@ -207,17 +245,39 @@ impl JobManager {
             };
             job.cancelled.store(true, Ordering::SeqCst);
             job.info.elapsed_sec = job.started_at.elapsed().as_secs_f64();
+            let mut transitioned = false;
             if job.info.status == JobStatus::Running {
                 job.info.status = JobStatus::Cancelled;
                 job.info.step = "Cancelled".to_string();
+                transitioned = true;
             }
-            job.info.clone()
+            (job.info.clone(), transitioned)
         };
+
+        if transitioned {
+            logger::log_event(
+                "WARN",
+                "job",
+                &format!(
+                    "cancelled id={} kind={} project={}",
+                    updated.id, updated.kind, updated.project_id
+                ),
+            );
+        }
 
         if let Some(handle) = app {
             let _ = handle.emit("job://update", &updated);
         }
         Ok(())
+    }
+
+    /// Stop everything that still works on a project.
+    pub fn cancel_project_jobs(&self, project_id: &str, app: Option<&AppHandle>) {
+        for job in self.list_jobs() {
+            if job.project_id == project_id && job.status == JobStatus::Running {
+                let _ = self.cancel_job(&job.id, app);
+            }
+        }
     }
 
     pub fn get_job(&self, job_id: &str) -> Result<JobInfo, String> {
@@ -274,5 +334,23 @@ mod tests {
         let cancelled = mgr.get_job(&job.id).unwrap();
         assert_eq!(cancelled.status, JobStatus::Cancelled);
         assert_eq!(mgr.list_jobs().len(), 1);
+    }
+
+    #[test]
+    fn cancelling_a_project_stops_only_its_own_jobs() {
+        let mgr = JobManager::new();
+        let (sync, sync_flag) = mgr.create_job("sync", "song-a", "", None);
+        let (download, download_flag) = mgr.create_job("download", "song-a", "", None);
+        let (other, other_flag) = mgr.create_job("sync", "song-b", "", None);
+        mgr.finish_job(&download.id, None, None);
+
+        mgr.cancel_project_jobs("song-a", None);
+
+        assert!(sync_flag.load(Ordering::SeqCst));
+        assert_eq!(mgr.get_job(&sync.id).unwrap().status, JobStatus::Cancelled);
+        assert!(!download_flag.load(Ordering::SeqCst));
+        assert_eq!(mgr.get_job(&download.id).unwrap().status, JobStatus::Done);
+        assert!(!other_flag.load(Ordering::SeqCst));
+        assert_eq!(mgr.get_job(&other.id).unwrap().status, JobStatus::Running);
     }
 }

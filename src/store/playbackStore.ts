@@ -1,5 +1,7 @@
 import { create } from 'zustand'
+import { toast } from 'sonner'
 import { soundEngine } from '@/engine/audio/soundEngine'
+import { logAction } from '@/lib/logger'
 
 export type StemMode = 'mix' | 'vocals' | 'blend'
 
@@ -20,11 +22,19 @@ export interface PlaybackStoreState {
   setIsPlaying: (playing: boolean) => void
   togglePlay: () => void
   heardMs: () => number
+  /** Playing stops here by itself. Set while one line or word plays. */
+  stopAtMs: number | null
+  /** Play only this part of the song, with the marker and the words following along. */
+  playSpan: (startMs: number, endMs: number) => void
   setStemMode: (mode: StemMode) => void
   setAudioDelayMs: (ms: number) => void
+  setPlaybackRate: (rate: number) => void
   setDurationMs: (ms: number) => void
   setLoopRange: (range: { startMs: number; endMs: number } | null) => void
 }
+
+/** Shorter than this nobody hears anything. */
+const SHORTEST_SPAN_MS = 80
 
 // Module-scope imperative playback clock so 60-120fps ticks cause ZERO React re-renders.
 let _clockMs = 0
@@ -72,14 +82,24 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     }
   },
 
+  stopAtMs: null,
+
+  playSpan: (startMs, endMs) => {
+    get().seekTo(startMs)
+    set({ stopAtMs: Math.max(startMs + SHORTEST_SPAN_MS, endMs) })
+    get().setIsPlaying(true)
+  },
+
   seekTo: (ms) => {
     const clamped = Math.round(clampClockMs(ms, get().durationMs))
     _clockMs = clamped
     _playAnchorMediaMs = clamped
     notifyClockListeners(clamped)
+    logAction('playback', 'seekTo', { ms: clamped })
     set((s) => ({
       seekNonce: s.seekNonce + 1,
       seekTargetMs: clamped,
+      stopAtMs: null,
     }))
   },
 
@@ -89,7 +109,8 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
       _playAnchorMediaMs = _clockMs
     }
     if (playing !== wasPlaying) {
-      set({ isPlaying: playing })
+      logAction('playback', playing ? 'play' : 'pause', { ms: Math.round(_clockMs) })
+      set(playing ? { isPlaying: true } : { isPlaying: false, stopAtMs: null })
     }
   },
 
@@ -108,12 +129,27 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
 
   setStemMode: (mode) => {
     soundEngine.setStemMode(mode)
+    if (soundEngine.isUnpackingLongSong()) {
+      toast.info('Loading the vocals of this long song. You hear the whole song until then.')
+    }
+    if (get().stemMode !== mode) {
+      logAction('playback', 'setStemMode', { mode })
+    }
     set({ stemMode: mode })
   },
 
   setAudioDelayMs: (ms) => {
     const safe = Number.isFinite(ms) ? Math.max(0, Math.min(1000, Math.round(ms))) : 0
+    if (get().audioDelayMs !== safe) {
+      logAction('playback', 'setAudioDelayMs', { ms: safe })
+    }
     set({ audioDelayMs: safe })
+  },
+
+  setPlaybackRate: (rate) => {
+    const clamped = Number.isFinite(rate) ? Math.max(0.5, Math.min(2, rate)) : 1
+    logAction('playback', 'setPlaybackRate', { rate: clamped })
+    set({ playbackRate: clamped })
   },
 
   setDurationMs: (ms) => {
@@ -128,13 +164,18 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
 
   setLoopRange: (range) => {
     if (!range) {
+      if (get().loopRange !== null) {
+        logAction('playback', 'setLoopRange', { loopRange: null })
+      }
       set({ loopRange: null })
       return
     }
     const startMs = Math.max(0, Math.round(range.startMs))
     const endMs = Math.max(0, Math.round(range.endMs))
+    const next = endMs > startMs ? { startMs, endMs } : null
+    logAction('playback', 'setLoopRange', { loopRange: next })
     set({
-      loopRange: endMs > startMs ? { startMs, endMs } : null,
+      loopRange: next,
     })
   },
 }))

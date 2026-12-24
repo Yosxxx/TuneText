@@ -8,6 +8,23 @@ export function fmtTimeMs(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(remMs).padStart(3, '0')}`
 }
 
+/** Read a time the user typed: "28.5" (seconds), "0:28.5" or "00:28.500". Null when it is none. */
+export function parseTimeMs(text: string): number | null {
+  const match = /^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d*)?|\.\d+)$/.exec(
+    text.trim().replace(',', '.').replace(/\s*s$/i, ''),
+  )
+  if (!match) return null
+  const [, hours, minutes, seconds] = match
+  if (minutes !== undefined && Number(seconds) >= 60) return null
+  if (hours !== undefined && Number(minutes) >= 60) return null
+  return Math.round((Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds)) * 1000)
+}
+
+/** Format a short length as seconds: "0.42 s" */
+export function fmtSeconds(ms: number): string {
+  return `${Number((ms / 1000).toFixed(3))} s`
+}
+
 /** Format milliseconds as compact duration: "3:34" or "1:04:12" */
 export function fmtDurationShort(ms: number): string {
   const safe = Math.max(0, Math.round(Number.isFinite(ms) ? ms : 0))
@@ -91,30 +108,47 @@ export const LANGUAGES: ReadonlyArray<[code: string, name: string]> = [
   ['vi', 'Vietnamese'],
 ]
 
-export const AI_MODELS = [
-  {
-    value: 'large-v3-turbo',
-    label: 'large-v3-turbo (int8 CUDA · Recommended)',
-    vramHint: '~1.8 GB VRAM',
-  },
-  {
-    value: 'medium',
-    label: 'medium (Balanced)',
-    vramHint: '~1.3 GB VRAM',
-  },
-  {
-    value: 'small',
-    label: 'small (Fast / Low VRAM)',
-    vramHint: '~0.7 GB VRAM',
-  },
-] as const
+export type SyncQuality = 'fast' | 'balanced' | 'best'
 
-export const KARAOKE_FONTS = [
-  'Inter',
-  'Segoe UI',
-  'Montserrat',
-  'Poppins',
-  'Noto Sans',
-  'Arial',
-  'JetBrains Mono',
-] as const
+/** What the user picks. `model` is only sent to the AI worker and must never be shown. */
+export const SYNC_QUALITIES: ReadonlyArray<{
+  id: SyncQuality
+  label: string
+  hint: string
+  model: string
+}> = [
+  { id: 'fast', label: 'Fast', hint: 'Quickest, a little less exact', model: 'small' },
+  { id: 'balanced', label: 'Balanced', hint: 'Good for most songs', model: 'large-v3-turbo' },
+  { id: 'best', label: 'Best', hint: 'Slowest, most exact', model: 'large-v3' },
+]
+
+export function modelForQuality(quality: SyncQuality): string {
+  return (SYNC_QUALITIES.find((q) => q.id === quality) ?? SYNC_QUALITIES[1]).model
+}
+
+export type VideoQuality =
+  | '144' | '240' | '360' | '480' | '720' | '1080' | '1440' | '2160' | 'max'
+
+/** Picture quality of a downloaded song, by the short side of the video. */
+export const VIDEO_QUALITIES: ReadonlyArray<{ id: VideoQuality; label: string }> = [
+  { id: '144', label: '144p' },
+  { id: '240', label: '240p' },
+  { id: '360', label: '360p' },
+  { id: '480', label: '480p' },
+  { id: '720', label: '720p' },
+  { id: '1080', label: '1080p' },
+  { id: '1440', label: '1440p' },
+  { id: '2160', label: '2160p (4K)' },
+  { id: 'max', label: 'Max' },
+]
+
+export const DEFAULT_VIDEO_QUALITY: VideoQuality = '1080'
+
+export function parseVideoQuality(value: string | null | undefined): VideoQuality {
+  return VIDEO_QUALITIES.find((q) => q.id === value)?.id ?? DEFAULT_VIDEO_QUALITY
+}
+
+/** Pixels for the downloader, or null for no limit. */
+export function maxHeightFor(quality: VideoQuality): number | null {
+  return quality === 'max' ? null : Number(quality)
+}

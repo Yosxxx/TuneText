@@ -1,8 +1,11 @@
 import { create } from 'zustand'
+import { toast } from 'sonner'
 import type { LyricsDoc } from '@/types/lyrics'
 import { computeSubLanes } from '@/lib/editOps'
 import { scanIssues, type TimingIssue } from '@/lib/issues'
+import { logAction } from '@/lib/logger'
 import { usePlaybackStore } from '@/store/playbackStore'
+import { useUiStore } from '@/store/uiStore'
 
 export const MAX_UNDO = 300
 const COALESCE_WINDOW_MS = 600
@@ -31,9 +34,14 @@ export interface EditorStoreState extends SelectionSnapshot {
   redoStack: UndoEntry[]
   activeTransaction: { label: string; baselineDoc: LyricsDoc; baselineSel: SelectionSnapshot } | null
   dirty: boolean
+  /** True while a sync is rewriting the timing. Every edit is refused until it ends. */
+  locked: boolean
   lastJumpedIssueId: string | null
 
   loadDoc: (doc: LyricsDoc | null, resetHistory?: boolean) => void
+  /** Swap in lyrics from a sync or import. The old lyrics stay one Undo away. */
+  replaceDoc: (doc: LyricsDoc, label: string) => void
+  setLocked: (locked: boolean) => void
   mutateDoc: (
     updater: (doc: LyricsDoc) => LyricsDoc,
     opts?: {
@@ -150,6 +158,12 @@ function pushUndoEntry(stack: UndoEntry[], entry: UndoEntry): UndoEntry[] {
   return next.length > MAX_UNDO ? next.slice(next.length - MAX_UNDO) : next
 }
 
+function blockedByLock(state: EditorStoreState): boolean {
+  if (!state.locked) return false
+  toast.info('Lyrics are locked while AI times them. Cancel it to edit now.', { id: 'lyrics-locked' })
+  return true
+}
+
 export const useEditorStore = create<EditorStoreState>((set, get) => ({
   doc: null,
   subLanes: [],
@@ -159,6 +173,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   redoStack: [],
   activeTransaction: null,
   dirty: false,
+  locked: false,
   lastJumpedIssueId: null,
 
   selectedLineIdx: null,
@@ -166,9 +181,38 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   rangeAnchorIdx: null,
   rangeEndIdx: null,
 
+  setLocked: (locked) => {
+    if (get().locked === locked) return
+    if (locked) get().cancelTransaction()
+    set({ locked })
+  },
+
+  replaceDoc: (doc, label) => {
+    const state = get()
+    logAction('editor', 'replaceDoc', { label, lines: doc.lines.length })
+    set({
+      doc,
+      ...deriveDocMeta(doc),
+      ...clampSelection(doc, snapshotSelection(state)),
+      undoStack: state.doc
+        ? pushUndoEntry(state.undoStack, {
+            label,
+            doc: state.doc,
+            selection: snapshotSelection(state),
+            timestamp: Date.now(),
+          })
+        : state.undoStack,
+      redoStack: [],
+      activeTransaction: null,
+      lastJumpedIssueId: null,
+      dirty: false,
+    })
+  },
+
   loadDoc: (doc, resetHistory = false) => {
     const meta = deriveDocMeta(doc)
     const sel = initialSelectionForDoc(doc)
+    logAction('editor', 'loadDoc', { lines: doc?.lines.length ?? 0, resetHistory })
     set((s) => ({
       doc,
       ...meta,
@@ -189,6 +233,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   mutateDoc: (updater, opts) => {
+    if (blockedByLock(get())) return
     const state = get()
     if (!state.doc) return
 
@@ -244,6 +289,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       nextRedoStack = []
     }
 
+    logAction('editor', 'mutateDoc', {
+      label: opts?.label ?? 'Edit',
+      ...(opts?.coalesceKey ? { coalesceKey: opts.coalesceKey } : {}),
+      ...(opts?.skipHistory ? { skipHistory: true } : {}),
+      lines: nextDoc.lines.length,
+    })
+
     set({
       doc: nextDoc,
       ...meta,
@@ -255,8 +307,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   beginTransaction: (label) => {
+    if (blockedByLock(get())) return
     const state = get()
     if (!state.doc) return
+    logAction('editor', 'beginTransaction', { label })
     set({
       activeTransaction: {
         label,
@@ -268,7 +322,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
   previewTransaction: (updater) => {
     const state = get()
-    if (!state.doc) return
+    // Without an open edit there is nothing to undo this with, so a cancelled drag stops here.
+    if (!state.doc || state.locked || !state.activeTransaction) return
     const nextDoc = updater(state.doc)
     if (nextDoc === state.doc) return
     const meta = deriveDocMeta(nextDoc)
@@ -297,6 +352,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
       timestamp: Date.now(),
     })
 
+    logAction('editor', 'commitTransaction', {
+      label: tx.label,
+      lines: state.doc.lines.length,
+    })
+
     set({
       activeTransaction: null,
       undoStack: nextUndoStack,
@@ -310,6 +370,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     const tx = state.activeTransaction
     if (!tx) return
 
+    logAction('editor', 'cancelTransaction', { label: tx.label })
+
     const meta = deriveDocMeta(tx.baselineDoc)
     const clampedSel = clampSelection(tx.baselineDoc, tx.baselineSel)
     set({
@@ -321,9 +383,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   undo: () => {
+    if (blockedByLock(get())) return false
     const state = get()
+    // During a drag, undo takes back the drag and nothing else.
     if (state.activeTransaction) {
       get().cancelTransaction()
+      return true
     }
     const fresh = get()
     if (fresh.undoStack.length === 0 || !fresh.doc) return false
@@ -339,6 +404,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     const meta = deriveDocMeta(entry.doc)
     const clampedSel = clampSelection(entry.doc, entry.selection)
+    logAction('editor', 'undo', {
+      label: entry.label,
+      remaining: nextUndoStack.length,
+    })
     set({
       doc: entry.doc,
       ...meta,
@@ -351,6 +420,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   },
 
   redo: () => {
+    if (blockedByLock(get())) return false
     const state = get()
     if (state.activeTransaction) {
       get().cancelTransaction()
@@ -369,6 +439,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
     const meta = deriveDocMeta(entry.doc)
     const clampedSel = clampSelection(entry.doc, entry.selection)
+    logAction('editor', 'redo', {
+      label: entry.label,
+      remaining: nextRedoStack.length,
+    })
     set({
       doc: entry.doc,
       ...meta,
@@ -383,25 +457,30 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   canUndo: () => get().undoStack.length > 0,
   canRedo: () => get().redoStack.length > 0,
 
-  selectLine: (lineIdx, wordIdx = null) =>
+  selectLine: (lineIdx, wordIdx = null) => {
+    logAction('editor', 'selectLine', { lineIdx, wordIdx })
     set({
       selectedLineIdx: lineIdx,
       selectedWordIdx: wordIdx,
       rangeAnchorIdx: lineIdx,
       rangeEndIdx: null,
       lastJumpedIssueId: null,
-    }),
+    })
+  },
 
-  selectWord: (lineIdx, wordIdx) =>
+  selectWord: (lineIdx, wordIdx) => {
+    logAction('editor', 'selectWord', { lineIdx, wordIdx })
     set({
       selectedLineIdx: lineIdx,
       selectedWordIdx: wordIdx,
       rangeAnchorIdx: lineIdx,
       rangeEndIdx: null,
       lastJumpedIssueId: null,
-    }),
+    })
+  },
 
-  selectLineRange: (targetIdx) =>
+  selectLineRange: (targetIdx) => {
+    logAction('editor', 'selectLineRange', { targetIdx })
     set((s) => {
       const anchor = s.rangeAnchorIdx ?? s.selectedLineIdx ?? targetIdx
       return {
@@ -411,9 +490,16 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
         rangeEndIdx: targetIdx,
         lastJumpedIssueId: null,
       }
-    }),
+    })
+  },
 
-  clearLineRange: () => set({ rangeAnchorIdx: null, rangeEndIdx: null }),
+  clearLineRange: () => {
+    const { rangeAnchorIdx, rangeEndIdx } = get()
+    if (rangeAnchorIdx != null || rangeEndIdx != null) {
+      logAction('editor', 'clearLineRange')
+    }
+    set({ rangeAnchorIdx: null, rangeEndIdx: null })
+  },
 
   jumpToIssue: (dir) => {
     const { issues, selectedLineIdx, selectedWordIdx, lastJumpedIssueId } = get()
@@ -459,6 +545,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     }
 
     const issue = issues[targetIdx]
+    logAction('editor', 'jumpToIssue', {
+      dir,
+      id: issue.id,
+      lineIdx: issue.lineIdx,
+      wordIdx: issue.wordIdx ?? null,
+      severity: issue.severity,
+    })
     set({
       selectedLineIdx: issue.lineIdx,
       selectedWordIdx: issue.wordIdx ?? null,
@@ -468,6 +561,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     })
 
     usePlaybackStore.getState().seekTo(Math.max(0, issue.seekMs - 300))
+    // The Edit panel says what is wrong and offers the fix.
+    if (!useUiStore.getState().handTimingId) useUiStore.getState().revealPanel('inspector')
     return issue
   },
 

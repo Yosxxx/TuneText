@@ -5,7 +5,7 @@
   "identifier": "com.tunetext.studio",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://localhost:1455",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
@@ -19,6 +19,7 @@
         "minWidth": 960,
         "minHeight": 600,
         "decorations": false,
+        "dragDropEnabled": false,
         "resizable": true,
         "center": true
       }

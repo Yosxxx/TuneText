@@ -1,19 +1,35 @@
-use crate::core::ass::KaraokeStyle;
+use crate::core::logger;
 use crate::core::lyricsfile::{self, LyricsDoc, SongMeta};
+use crate::core::safe_file;
 use crate::core::tags::{self, MediaKind};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const LYRICS_FILENAME: &str = "lyrics.lyricsfile.yaml";
 pub const SAVE_HISTORY_FILENAME: &str = "save-history.jsonl";
 const SAVE_HISTORY_KEEP: usize = 1000;
+const PROJECT_FILENAME: &str = "project.json";
+const PROJECT_BACKUP_FILENAME: &str = "project.json.bak";
+/// Autosaves run every few seconds. Older ones are kept this far apart, plus always the newest.
+const AUTOSAVE_KEEP_EVERY_MS: u64 = 5 * 60 * 1000;
+/// Folders on their way out. They are never listed as projects.
+const DELETED_PREFIX: &str = ".deleted-";
+
+/// Held for every read-change-write of project files, so two tasks can never undo each other.
+static PROJECT_WRITES: Mutex<()> = Mutex::new(());
+/// Folders deleted since the app started. A new project never gets one of these, because an old
+/// task or window could still know the name.
+static DELETED_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn lock_writes() -> MutexGuard<'static, ()> {
+    PROJECT_WRITES.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -25,63 +41,6 @@ pub enum MediaMode {
 impl Default for MediaMode {
     fn default() -> Self {
         Self::Linked
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AudioBgStyle {
-    BlurredArt,
-    DarkCard,
-    Solid,
-}
-
-impl Default for AudioBgStyle {
-    fn default() -> Self {
-        Self::BlurredArt
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SequenceFit {
-    Contain,
-    Cover,
-}
-
-impl Default for SequenceFit {
-    fn default() -> Self {
-        Self::Contain
-    }
-}
-
-fn default_preset() -> String {
-    "match".to_string()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SequenceConfig {
-    #[serde(default = "default_preset")]
-    pub preset: String,
-    #[serde(default)]
-    pub width: Option<u32>,
-    #[serde(default)]
-    pub height: Option<u32>,
-    #[serde(default)]
-    pub fit: SequenceFit,
-    #[serde(default)]
-    pub audio_bg_style: AudioBgStyle,
-}
-
-impl Default for SequenceConfig {
-    fn default() -> Self {
-        Self {
-            preset: default_preset(),
-            width: None,
-            height: None,
-            fit: SequenceFit::Contain,
-            audio_bg_style: AudioBgStyle::BlurredArt,
-        }
     }
 }
 
@@ -120,10 +79,6 @@ pub struct Project {
     pub media: Option<MediaInfo>,
     #[serde(default)]
     pub meta: SongMeta,
-    #[serde(default)]
-    pub sequence: SequenceConfig,
-    #[serde(default)]
-    pub karaoke_style: KaraokeStyle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +92,9 @@ pub struct ProjectSummary {
     pub created: u64,
     pub has_media: bool,
     pub media_kind: Option<MediaKind>,
+    /// The song is in the project folder, so deleting the project deletes it too.
+    #[serde(default)]
+    pub media_copied: bool,
     pub media_missing: bool,
     pub has_lyrics: bool,
     pub synced: bool,
@@ -150,6 +108,10 @@ pub struct ProjectBundle {
     pub doc: Option<LyricsDoc>,
     pub has_vocals: bool,
     pub media_server_port: u16,
+    /// What had to be repaired while opening: "details", "lyrics" (an earlier version was opened)
+    /// or "lyrics-lost" (there was no earlier version).
+    #[serde(default)]
+    pub recovered: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,60 +125,12 @@ pub struct SaveHistoryEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AutosaveMode {
-    Minutes(u32),
-    Mode(String), // "off" | "change"
-}
-
-impl Default for AutosaveMode {
-    fn default() -> Self {
-        Self::Minutes(5)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub workspace_dir: String,
     #[serde(default)]
     pub default_media_mode: MediaMode,
-    #[serde(default = "default_python_env_mode")]
-    pub python_env_mode: String,
-    #[serde(default)]
-    pub linked_python_path: String,
     #[serde(default)]
     pub latency_ms: i32,
-    #[serde(default)]
-    pub autosave_mode: AutosaveMode,
-    #[serde(default = "default_true")]
-    pub prefer_nvenc: bool,
-    #[serde(default = "default_vram_idle")]
-    pub vram_idle_unload_sec: u32,
-}
-
-fn default_python_env_mode() -> String {
-    "linked".to_string()
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_vram_idle() -> u32 {
-    300
-}
-
-fn detect_existing_python_venv() -> String {
-    let candidates = [
-        r"C:\Users\Yos\Desktop\LyricSyncer\.venv\Scripts\python.exe",
-        r"C:\Users\Yos\Desktop\LRCLIB SYNC\.venv\Scripts\python.exe",
-    ];
-    for c in candidates {
-        if Path::new(c).is_file() {
-            return c.to_string();
-        }
-    }
-    String::new()
 }
 
 fn default_workspace_dir() -> PathBuf {
@@ -230,12 +144,7 @@ impl Default for AppSettings {
         Self {
             workspace_dir: default_workspace_dir().to_string_lossy().to_string(),
             default_media_mode: MediaMode::Linked,
-            python_env_mode: "linked".to_string(),
-            linked_python_path: detect_existing_python_venv(),
             latency_ms: 0,
-            autosave_mode: AutosaveMode::Minutes(5),
-            prefer_nvenc: true,
-            vram_idle_unload_sec: 300,
         }
     }
 }
@@ -270,7 +179,8 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write settings.json: {e}"))
+    safe_file::write(&path, json.as_bytes())
+        .map_err(|e| format!("Failed to write settings.json: {e}"))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -319,27 +229,9 @@ pub struct SaveProjectParams {
     #[serde(default)]
     pub meta: Option<SongMeta>,
     #[serde(default)]
-    pub sequence: Option<SequenceConfig>,
-    #[serde(rename = "karaokeStyle", default)]
-    pub karaoke_style: Option<KaraokeStyle>,
-    #[serde(default)]
     pub synced: Option<bool>,
     #[serde(default)]
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LegacyProjectInfo {
-    pub id: String,
-    pub name: String,
-    pub path: String,
-    pub title: String,
-    pub artist: String,
-    pub has_video: bool,
-    pub has_lyrics: bool,
-    pub has_vocals: bool,
-    pub synced: bool,
-    pub duration_ms: u64,
 }
 
 fn now_ms() -> u64 {
@@ -383,6 +275,123 @@ fn sha256_prefix16(bytes: &[u8]) -> String {
     full[..16].to_string()
 }
 
+/// Saved lyrics, or `None` when the file is empty or unreadable.
+fn parse_saved_lyrics(bytes: &[u8]) -> Option<LyricsDoc> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if text.trim_matches(|c: char| c == '\0' || c.is_whitespace()).is_empty() {
+        return None;
+    }
+    lyricsfile::parse_yaml(text).ok()
+}
+
+fn read_history_entries(project_dir: &Path) -> Vec<SaveHistoryEntry> {
+    std::fs::read_to_string(project_dir.join(SAVE_HISTORY_FILENAME))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// The newest earlier version of the lyrics that is complete.
+fn newest_good_lyrics(project_dir: &Path) -> Option<LyricsDoc> {
+    let history = project_dir.join("history");
+    let mut candidates: Vec<PathBuf> = read_history_entries(project_dir)
+        .into_iter()
+        .rev()
+        .filter_map(|entry| entry.hash)
+        .filter(|hash| validate_safe_segment(hash).is_ok())
+        .map(|hash| history.join(format!("{hash}.yaml")))
+        .collect();
+
+    // The list itself can be damaged too, so look at every version, newest first.
+    let mut on_disk: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(&history)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    on_disk.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.extend(on_disk.into_iter().map(|(_, path)| path));
+
+    let from_history = candidates.into_iter().find_map(|path| {
+        let bytes = std::fs::read(&path).ok()?;
+        // Versions are named after their content, so a cut-off one gives itself away.
+        let intact = path.file_stem()?.to_str()? == sha256_prefix16(&bytes);
+        intact.then(|| parse_saved_lyrics(&bytes)).flatten()
+    });
+    from_history.or_else(|| {
+        ["prealign.bak", "prerange.bak", "bak"].iter().find_map(|suffix| {
+            let bytes = std::fs::read(project_dir.join(format!("{LYRICS_FILENAME}.{suffix}"))).ok()?;
+            parse_saved_lyrics(&bytes)
+        })
+    })
+}
+
+/// Put a project back together from what is left in its folder.
+fn rebuild_project(dir: &Path, pid: &str) -> Project {
+    let doc = std::fs::read(dir.join(LYRICS_FILENAME))
+        .ok()
+        .and_then(|bytes| parse_saved_lyrics(&bytes))
+        .or_else(|| newest_good_lyrics(dir));
+    let meta = doc
+        .as_ref()
+        .map(|d| SongMeta {
+            title: d.metadata.title.clone(),
+            artist: d.metadata.artist.clone(),
+            album: d.metadata.album.clone(),
+            language: d.metadata.language.clone(),
+        })
+        .unwrap_or_else(|| PartialSongMeta::default().into_song_meta());
+    let synced = doc.is_some_and(|d| d.is_timed());
+
+    // A song inside the project folder is found again. A song elsewhere has to be chosen again.
+    let media = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_file() && p.file_stem().is_some_and(|stem| stem == "media"))
+        .and_then(|path| {
+            let found = tags::extract_tags(&path).ok()?;
+            let (file_size, mtime) = file_size_and_mtime(&path).ok()?;
+            Some(MediaInfo {
+                kind: found.kind,
+                mode: MediaMode::Copied,
+                path: path.file_name()?.to_string_lossy().to_string(),
+                file_size,
+                file_mtime_ms: Some(mtime),
+                duration_ms: found.duration_ms,
+                width: found.width,
+                height: found.height,
+                fps: found.fps,
+                cover_art: dir
+                    .join("work")
+                    .join("cover.jpg")
+                    .is_file()
+                    .then(|| "work/cover.jpg".to_string()),
+                custom_bg: None,
+                missing: Some(false),
+            })
+        });
+
+    let modified = file_size_and_mtime(&dir.join(PROJECT_FILENAME))
+        .map(|(_, mtime)| mtime)
+        .unwrap_or_else(|_| now_ms());
+    Project {
+        id: pid.to_string(),
+        name: if meta.title.trim().is_empty() {
+            pid.to_string()
+        } else {
+            meta.title.clone()
+        },
+        created: modified,
+        modified,
+        synced,
+        media,
+        meta,
+    }
+}
+
 fn validate_safe_segment(seg: &str) -> Result<(), String> {
     if seg.is_empty()
         || seg == "."
@@ -392,29 +401,6 @@ fn validate_safe_segment(seg: &str) -> Result<(), String> {
         || seg.contains('\0')
     {
         return Err(format!("Invalid identifier: {seg}"));
-    }
-    Ok(())
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst)
-        .map_err(|e| format!("Failed to create dir {}: {e}", dst.display()))?;
-    let entries = std::fs::read_dir(src)
-        .map_err(|e| format!("Failed to read dir {}: {e}", src.display()))?;
-    for entry in entries.flatten() {
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else if from.is_file() {
-            std::fs::copy(&from, &to).map_err(|e| {
-                format!(
-                    "Failed to copy {} to {}: {e}",
-                    from.display(),
-                    to.display()
-                )
-            })?;
-        }
     }
     Ok(())
 }
@@ -438,7 +424,7 @@ impl WorkspaceStore {
     pub fn project_dir(&self, pid: &str) -> Result<PathBuf, String> {
         validate_safe_segment(pid)?;
         let dir = self.root.join(pid);
-        if !dir.join("project.json").is_file() {
+        if !dir.join(PROJECT_FILENAME).is_file() {
             return Err(format!("Project not found: {pid}"));
         }
         Ok(dir)
@@ -491,11 +477,24 @@ impl WorkspaceStore {
     }
 
     pub fn read_project(&self, pid: &str) -> Result<Project, String> {
+        self.load_project(pid).map(|(proj, _)| proj)
+    }
+
+    /// Read a project. When its file is damaged, use the backup or rebuild it from the folder;
+    /// the second value is then true. Nothing is written here.
+    fn load_project(&self, pid: &str) -> Result<(Project, bool), String> {
         let dir = self.project_dir(pid)?;
-        let raw = std::fs::read_to_string(dir.join("project.json"))
+        let raw = std::fs::read(dir.join(PROJECT_FILENAME))
             .map_err(|e| format!("Failed to read project.json for {pid}: {e}"))?;
-        let mut proj: Project = serde_json::from_str(&raw)
-            .map_err(|e| format!("Failed to parse project.json for {pid}: {e}"))?;
+        let (mut proj, repaired) = match serde_json::from_slice::<Project>(&raw) {
+            Ok(proj) => (proj, false),
+            Err(_) => {
+                let backup = std::fs::read(dir.join(PROJECT_BACKUP_FILENAME))
+                    .ok()
+                    .and_then(|raw| serde_json::from_slice::<Project>(&raw).ok());
+                (backup.unwrap_or_else(|| rebuild_project(&dir, pid)), true)
+            }
+        };
 
         if let Some(ref mut media) = proj.media {
             let resolved = match media.mode {
@@ -505,9 +504,24 @@ impl WorkspaceStore {
             media.missing = Some(!resolved.is_file());
         }
 
+        Ok((proj, repaired))
+    }
+
+    /// Change a project with the newest file as the starting point, so changes made by other
+    /// tasks in the meantime are kept.
+    pub fn update_project(
+        &self,
+        pid: &str,
+        change: impl FnOnce(&mut Project),
+    ) -> Result<Project, String> {
+        let _guard = lock_writes();
+        let mut proj = self.read_project(pid)?;
+        change(&mut proj);
+        self.write_project(pid, &mut proj, true)?;
         Ok(proj)
     }
 
+    /// The caller must hold `lock_writes()`.
     fn write_project(&self, pid: &str, proj: &mut Project, touch: bool) -> Result<(), String> {
         let dir = self.project_dir(pid)?;
         if touch {
@@ -515,8 +529,10 @@ impl WorkspaceStore {
         }
         let json = serde_json::to_string_pretty(proj)
             .map_err(|e| format!("Failed to serialize project.json: {e}"))?;
-        std::fs::write(dir.join("project.json"), json)
-            .map_err(|e| format!("Failed to write project.json: {e}"))
+        safe_file::write(&dir.join(PROJECT_FILENAME), json.as_bytes())
+            .map_err(|e| format!("Failed to write project.json: {e}"))?;
+        let _ = safe_file::write(&dir.join(PROJECT_BACKUP_FILENAME), json.as_bytes());
+        Ok(())
     }
 
     pub fn read_doc(&self, pid: &str) -> Result<Option<LyricsDoc>, String> {
@@ -530,10 +546,44 @@ impl WorkspaceStore {
         Ok(Some(doc))
     }
 
+    /// Read the lyrics to open them. A damaged file is kept as `.damaged` and replaced by the
+    /// newest good version. The caller must hold `lock_writes()`.
+    fn read_or_repair_doc(
+        &self,
+        pid: &str,
+        recovered: &mut Vec<String>,
+    ) -> Result<Option<LyricsDoc>, String> {
+        let dir = self.project_dir(pid)?;
+        let path = dir.join(LYRICS_FILENAME);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let raw = std::fs::read(&path).map_err(|e| format!("Failed to read {LYRICS_FILENAME}: {e}"))?;
+        if let Some(doc) = parse_saved_lyrics(&raw) {
+            return Ok(Some(doc));
+        }
+
+        let _ = std::fs::copy(&path, dir.join(format!("{LYRICS_FILENAME}.damaged")));
+        let good = newest_good_lyrics(&dir);
+        logger::log_event(
+            "WARN",
+            "project",
+            &format!("damaged lyrics project={pid} recovered={}", good.is_some()),
+        );
+        let Some(doc) = good else {
+            recovered.push("lyrics-lost".to_string());
+            return Ok(None);
+        };
+        safe_file::write(&path, lyricsfile::dump_yaml(&doc)?.as_bytes())
+            .map_err(|e| format!("Failed to write {LYRICS_FILENAME}: {e}"))?;
+        recovered.push("lyrics".to_string());
+        Ok(Some(doc))
+    }
+
     /// Save `doc` to `lyrics.lyricsfile.yaml`, creating a first-save `.bak` and writing
     /// a content-addressed snapshot to `history/<sha256_prefix16>.yaml`, then appending
-    /// an entry to `save-history.jsonl`.
-    pub fn save_doc_with_history(
+    /// an entry to `save-history.jsonl`. The caller must hold `lock_writes()`.
+    fn save_doc_with_history(
         &self,
         pid: &str,
         doc: &LyricsDoc,
@@ -546,8 +596,8 @@ impl WorkspaceStore {
             let _ = std::fs::copy(&lyrics_path, &bak_path);
         }
 
-        let yaml_str = lyricsfile::dump_yaml(doc, false)?;
-        std::fs::write(&lyrics_path, yaml_str.as_bytes())
+        let yaml_str = lyricsfile::dump_yaml(doc)?;
+        safe_file::write(&lyrics_path, yaml_str.as_bytes())
             .map_err(|e| format!("Failed to write {LYRICS_FILENAME}: {e}"))?;
 
         let hash = self.write_history_snapshot(&dir, yaml_str.as_bytes())?;
@@ -575,7 +625,7 @@ impl WorkspaceStore {
             .map_err(|e| format!("Failed to create history dir: {e}"))?;
         let snap_path = history_dir.join(format!("{hash}.yaml"));
         if !snap_path.exists() {
-            std::fs::write(&snap_path, yaml_bytes)
+            safe_file::write(&snap_path, yaml_bytes)
                 .map_err(|e| format!("Failed to write snapshot {hash}.yaml: {e}"))?;
         }
         Ok(hash)
@@ -583,6 +633,9 @@ impl WorkspaceStore {
 
     fn append_save_history(&self, project_dir: &Path, entry: &SaveHistoryEntry) -> Result<(), String> {
         let hist_path = project_dir.join(SAVE_HISTORY_FILENAME);
+        if entry.reason == "autosave" {
+            self.drop_recent_autosave(project_dir, entry)?;
+        }
         let line = serde_json::to_string(entry)
             .map_err(|e| format!("Failed to serialize save history entry: {e}"))?;
         {
@@ -602,9 +655,45 @@ impl WorkspaceStore {
                     let lines: Vec<&str> = raw.lines().collect();
                     if lines.len() > SAVE_HISTORY_KEEP {
                         let kept = &lines[lines.len() - SAVE_HISTORY_KEEP..];
-                        let _ = std::fs::write(&hist_path, format!("{}\n", kept.join("\n")));
+                        let _ = safe_file::write(
+                            &hist_path,
+                            format!("{}\n", kept.join("\n")).as_bytes(),
+                        );
                     }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Make room for the autosave `next`: when the last version is also an autosave and came soon
+    /// after the one before it, `next` takes its place. Versions the user made are never dropped.
+    fn drop_recent_autosave(&self, project_dir: &Path, next: &SaveHistoryEntry) -> Result<(), String> {
+        let mut entries = read_history_entries(project_dir);
+        let [.., before, last] = entries.as_slice() else {
+            return Ok(());
+        };
+        if last.reason != "autosave" || last.time.saturating_sub(before.time) >= AUTOSAVE_KEEP_EVERY_MS {
+            return Ok(());
+        }
+        let dropped = entries.pop().and_then(|e| e.hash);
+
+        let mut out = String::new();
+        for entry in &entries {
+            out.push_str(
+                &serde_json::to_string(entry)
+                    .map_err(|e| format!("Failed to serialize save history entry: {e}"))?,
+            );
+            out.push('\n');
+        }
+        safe_file::write(&project_dir.join(SAVE_HISTORY_FILENAME), out.as_bytes())
+            .map_err(|e| format!("Failed to write {SAVE_HISTORY_FILENAME}: {e}"))?;
+
+        if let Some(hash) = dropped {
+            let still_used =
+                next.hash.as_ref() == Some(&hash) || entries.iter().any(|e| e.hash.as_ref() == Some(&hash));
+            if !still_used && validate_safe_segment(&hash).is_ok() {
+                let _ = std::fs::remove_file(project_dir.join("history").join(format!("{hash}.yaml")));
             }
         }
         Ok(())
@@ -617,18 +706,26 @@ impl WorkspaceStore {
 
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_dir() || !path.join("project.json").is_file() {
+            if !path.is_dir() || !path.join(PROJECT_FILENAME).is_file() {
                 continue;
             }
             let Some(pid) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let Ok(proj) = self.read_project(pid) else {
+            if pid.starts_with(DELETED_PREFIX) {
                 continue;
+            }
+            let proj = match self.read_project(pid) {
+                Ok(proj) => proj,
+                Err(e) => {
+                    logger::log_event("ERROR", "project", &format!("cannot list project={pid}: {e}"));
+                    continue;
+                }
             };
             let has_lyrics = path.join(LYRICS_FILENAME).is_file();
             let has_media = proj.media.is_some();
             let media_kind = proj.media.as_ref().map(|m| m.kind);
+            let media_copied = proj.media.as_ref().is_some_and(|m| m.mode == MediaMode::Copied);
             let media_missing = proj
                 .media
                 .as_ref()
@@ -659,6 +756,7 @@ impl WorkspaceStore {
                 created: proj.created,
                 has_media,
                 media_kind,
+                media_copied,
                 media_missing,
                 has_lyrics,
                 synced: proj.synced,
@@ -672,14 +770,27 @@ impl WorkspaceStore {
     }
 
     pub fn get_project(&self, pid: &str, media_server_port: u16) -> Result<ProjectBundle, String> {
-        let project = self.read_project(pid)?;
-        let doc = self.read_doc(pid)?;
+        let _guard = lock_writes();
+        let mut recovered = Vec::new();
+        let (mut project, repaired) = self.load_project(pid)?;
+        if repaired {
+            let dir = self.project_dir(pid)?;
+            logger::log_event("WARN", "project", &format!("damaged project.json project={pid}"));
+            let _ = std::fs::copy(
+                dir.join(PROJECT_FILENAME),
+                dir.join(format!("{PROJECT_FILENAME}.damaged")),
+            );
+            self.write_project(pid, &mut project, false)?;
+            recovered.push("details".to_string());
+        }
+        let doc = self.read_or_repair_doc(pid, &mut recovered)?;
         let has_vocals = self.vocals_path(pid)?.is_file();
         Ok(ProjectBundle {
             project,
             doc,
             has_vocals,
             media_server_port,
+            recovered,
         })
     }
 
@@ -687,7 +798,8 @@ impl WorkspaceStore {
         let base = slugify(name);
         let mut candidate = base.clone();
         let mut n = 2usize;
-        while self.root.join(&candidate).exists() {
+        let deleted = DELETED_DIRS.lock().unwrap_or_else(|e| e.into_inner());
+        while self.root.join(&candidate).exists() || deleted.contains(&self.root.join(&candidate)) {
             candidate = format!("{base}-{n}");
             n += 1;
         }
@@ -700,7 +812,7 @@ impl WorkspaceStore {
         media_server_port: u16,
     ) -> Result<ProjectBundle, String> {
         let name = if params.name.trim().is_empty() {
-            "Untitled Project".to_string()
+            UNTITLED.to_string()
         } else {
             params.name.trim().to_string()
         };
@@ -709,8 +821,6 @@ impl WorkspaceStore {
         let dir = self.root.join(&pid);
         std::fs::create_dir_all(dir.join("work"))
             .map_err(|e| format!("Failed to create work dir: {e}"))?;
-        std::fs::create_dir_all(dir.join("exports"))
-            .map_err(|e| format!("Failed to create exports dir: {e}"))?;
         std::fs::create_dir_all(dir.join("history"))
             .map_err(|e| format!("Failed to create history dir: {e}"))?;
 
@@ -723,14 +833,13 @@ impl WorkspaceStore {
             synced: false,
             media: None,
             meta: params.meta.into_song_meta(),
-            sequence: SequenceConfig::default(),
-            karaoke_style: KaraokeStyle::default(),
         };
 
         let json = serde_json::to_string_pretty(&proj)
             .map_err(|e| format!("Failed to serialize project.json: {e}"))?;
-        std::fs::write(dir.join("project.json"), json)
+        safe_file::write(&dir.join(PROJECT_FILENAME), json.as_bytes())
             .map_err(|e| format!("Failed to write project.json: {e}"))?;
+        let _ = safe_file::write(&dir.join(PROJECT_BACKUP_FILENAME), json.as_bytes());
 
         if let Some(media_path) = params
             .media_path
@@ -738,23 +847,22 @@ impl WorkspaceStore {
             .filter(|s| !s.is_empty())
         {
             let mode = params.media_mode.unwrap_or(MediaMode::Linked);
-            let _ = self.attach_media(&pid, Path::new(&media_path), mode)?;
+            if let Err(e) = self.attach_media(&pid, Path::new(&media_path), mode) {
+                // The user is told that nothing was created, so nothing may stay behind.
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(e);
+            }
         }
 
         self.get_project(&pid, media_server_port)
     }
 
     pub fn save_project(&self, params: SaveProjectParams) -> Result<Project, String> {
+        let _guard = lock_writes();
         let mut proj = self.read_project(&params.project_id)?;
 
         if let Some(meta) = params.meta {
             proj.meta = meta;
-        }
-        if let Some(seq) = params.sequence {
-            proj.sequence = seq;
-        }
-        if let Some(style) = params.karaoke_style {
-            proj.karaoke_style = style;
         }
         if let Some(synced) = params.synced {
             proj.synced = synced;
@@ -774,29 +882,53 @@ impl WorkspaceStore {
         if trimmed.is_empty() {
             return Err("Project name cannot be empty".to_string());
         }
-        let mut proj = self.read_project(pid)?;
-        proj.name = trimmed.to_string();
-        self.write_project(pid, &mut proj, true)?;
-        Ok(proj)
+        // The title is what the app shows, so both change together.
+        self.update_project(pid, |proj| {
+            proj.name = trimmed.to_string();
+            proj.meta.title = trimmed.to_string();
+        })
     }
 
+    /// Delete a project. The folder is renamed first, which works for all of it or for none, so
+    /// a file that is still in use can never leave half a project behind.
     pub fn delete_project(&self, pid: &str) -> Result<(), String> {
         let dir = self.project_dir(pid)?;
-        std::fs::remove_dir_all(&dir)
-            .map_err(|e| format!("Failed to delete project {pid}: {e}"))
+        let trash = self.root.join(format!("{DELETED_PREFIX}{pid}-{}", now_ms()));
+        let mut attempts = 0;
+        loop {
+            let renamed = {
+                let _guard = lock_writes();
+                std::fs::rename(&dir, &trash)
+            };
+            match renamed {
+                Ok(()) => break,
+                // Stopping AI takes a moment to let go of the song.
+                Err(_) if attempts < 25 => {
+                    attempts += 1;
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(e) => {
+                    logger::log_event("ERROR", "project", &format!("delete failed project={pid}: {e}"));
+                    return Err("its files are still in use. Wait a moment and try again.".to_string());
+                }
+            }
+        }
+        DELETED_DIRS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(dir);
+
+        // Also clears what an earlier delete could not remove.
+        for entry in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(DELETED_PREFIX) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+        Ok(())
     }
 
     pub fn get_save_history(&self, pid: &str) -> Result<Vec<SaveHistoryEntry>, String> {
-        let path = self.project_dir(pid)?.join(SAVE_HISTORY_FILENAME);
-        if !path.is_file() {
-            return Ok(Vec::new());
-        }
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read {SAVE_HISTORY_FILENAME}: {e}"))?;
-        let mut entries: Vec<SaveHistoryEntry> = raw
-            .lines()
-            .filter_map(|line| serde_json::from_str::<SaveHistoryEntry>(line).ok())
-            .collect();
+        let mut entries = read_history_entries(&self.project_dir(pid)?);
         if entries.len() > 300 {
             entries.drain(0..entries.len() - 300);
         }
@@ -821,20 +953,22 @@ impl WorkspaceStore {
             .map_err(|e| format!("Failed to read snapshot {hash}: {e}"))?;
         let doc = lyricsfile::parse_yaml(&yaml_str)?;
 
-        self.save_doc_with_history(pid, &doc, "restore")?;
-        let mut proj = self.read_project(pid)?;
-        self.write_project(pid, &mut proj, true)?;
+        {
+            let _guard = lock_writes();
+            self.save_doc_with_history(pid, &doc, "restore")?;
+            let mut proj = self.read_project(pid)?;
+            self.write_project(pid, &mut proj, true)?;
+        }
 
         self.get_project(pid, media_server_port)
     }
 
     pub fn attach_media(&self, pid: &str, source_path: &Path, mode: MediaMode) -> Result<Project, String> {
         if !source_path.is_file() {
-            return Err(format!("Media file not found: {}", source_path.display()));
+            return Err(format!("There is no file at {}", source_path.display()));
         }
 
         let dir = self.project_dir(pid)?;
-        let mut proj = self.read_project(pid)?;
         let extracted = tags::extract_tags(source_path)?;
 
         let (stored_path, resolved_path) = match mode {
@@ -867,6 +1001,19 @@ impl WorkspaceStore {
             _ => None,
         };
 
+        // Copying a song can take seconds. Only now read the project, so nothing that was saved in
+        // the meantime is put back.
+        let _guard = lock_writes();
+        let mut proj = self.read_project(pid)?;
+        if proj.media.is_some() {
+            let work_dir = dir.join("work");
+            let _ = std::fs::remove_file(work_dir.join("source.wav"));
+            let _ = std::fs::remove_file(work_dir.join("audio.peaks.bin"));
+            let _ = std::fs::remove_file(work_dir.join("audio.peaks.bin.meta.json"));
+            let _ = std::fs::remove_file(work_dir.join("vocals.peaks.bin"));
+            let _ = std::fs::remove_file(work_dir.join("vocals.peaks.bin.meta.json"));
+            let _ = std::fs::remove_dir_all(work_dir.join("separated"));
+        }
         let existing_custom_bg = proj.media.as_ref().and_then(|m| m.custom_bg.clone());
 
         proj.media = Some(MediaInfo {
@@ -885,8 +1032,14 @@ impl WorkspaceStore {
         });
 
         // Fill blank metadata fields from extracted tags
-        if proj.meta.title.trim().is_empty() {
-            if let Some(t) = extracted.title {
+        if is_blank_title(&proj.meta.title) {
+            let file_name = source_path.file_stem().map(|s| s.to_string_lossy().to_string());
+            // A downloaded song gets its title from the site, its file name says nothing.
+            let from_name = (mode == MediaMode::Linked).then_some(file_name).flatten();
+            if let Some(t) = extracted.title.or(from_name) {
+                if is_blank_title(&proj.name) {
+                    proj.name = t.clone();
+                }
                 proj.meta.title = t;
             }
         }
@@ -908,283 +1061,14 @@ impl WorkspaceStore {
     pub fn relink_media(&self, pid: &str, new_path: &Path) -> Result<Project, String> {
         self.attach_media(pid, new_path, MediaMode::Linked)
     }
-
-    // -----------------------------------------------------------------------
-    // Legacy LyricSyncer / LRCLIB SYNC scanner & importer (READ-ONLY on source)
-    // -----------------------------------------------------------------------
-
-    pub fn scan_legacy_projects(dir_path: Option<&Path>) -> Result<Vec<LegacyProjectInfo>, String> {
-        let mut roots: Vec<PathBuf> = Vec::new();
-        if let Some(p) = dir_path {
-            roots.push(p.to_path_buf());
-        } else {
-            for candidate in [
-                r"C:\Users\Yos\Desktop\LyricSyncer\projects",
-                r"C:\Users\Yos\Desktop\LRCLIB SYNC\projects",
-            ] {
-                let p = PathBuf::from(candidate);
-                if p.is_dir() {
-                    roots.push(p);
-                }
-            }
-        }
-
-        let mut seen_paths = HashSet::<PathBuf>::new();
-        let mut results = Vec::new();
-
-        for root in roots {
-            if !root.is_dir() {
-                continue;
-            }
-
-            // Support pointing directly at a single legacy project directory
-            if root.join("project.json").is_file() {
-                if let Some(info) = inspect_legacy_project_dir(&root) {
-                    let canon = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-                    if seen_paths.insert(canon) {
-                        results.push(info);
-                    }
-                }
-                continue;
-            }
-
-            let Ok(entries) = std::fs::read_dir(&root) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if !p.is_dir() || !p.join("project.json").is_file() {
-                    continue;
-                }
-                let canon = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
-                if !seen_paths.insert(canon) {
-                    continue;
-                }
-                if let Some(info) = inspect_legacy_project_dir(&p) {
-                    results.push(info);
-                }
-            }
-        }
-
-        results.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        Ok(results)
-    }
-
-    pub fn import_legacy_project(
-        &self,
-        source_dir: &Path,
-        media_mode: MediaMode,
-        media_server_port: u16,
-    ) -> Result<ProjectBundle, String> {
-        let legacy_json_path = source_dir.join("project.json");
-        if !legacy_json_path.is_file() {
-            return Err(format!(
-                "Legacy project.json not found in {}",
-                source_dir.display()
-            ));
-        }
-
-        let raw_json = std::fs::read_to_string(&legacy_json_path)
-            .map_err(|e| format!("Failed to read legacy project.json: {e}"))?;
-        let legacy: LegacyProjectJson = serde_json::from_str(&raw_json)
-            .map_err(|e| format!("Failed to parse legacy project.json: {e}"))?;
-
-        let name = if !legacy.name.trim().is_empty() {
-            legacy.name.clone()
-        } else if !legacy.id.trim().is_empty() {
-            legacy.id.clone()
-        } else {
-            source_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Imported Project")
-                .to_string()
-        };
-
-        let pid = self.allocate_project_id(&name);
-        let dest_dir = self.root.join(&pid);
-        std::fs::create_dir_all(dest_dir.join("work"))
-            .map_err(|e| format!("Failed to create work dir: {e}"))?;
-        std::fs::create_dir_all(dest_dir.join("exports"))
-            .map_err(|e| format!("Failed to create exports dir: {e}"))?;
-        std::fs::create_dir_all(dest_dir.join("history"))
-            .map_err(|e| format!("Failed to create history dir: {e}"))?;
-
-        let now = now_ms();
-        let sequence = legacy.sequence.unwrap_or_default();
-        let mut proj = Project {
-            id: pid.clone(),
-            name,
-            created: if legacy.created > 0 { legacy.created } else { now },
-            modified: if legacy.modified > 0 { legacy.modified } else { now },
-            synced: legacy.synced,
-            media: None,
-            meta: legacy.meta.unwrap_or_default(),
-            sequence,
-            karaoke_style: KaraokeStyle::default(),
-        };
-
-        // Write initial project.json so attach_media / helpers can work on `pid`
-        let init_json = serde_json::to_string_pretty(&proj)
-            .map_err(|e| format!("Failed to serialize project.json: {e}"))?;
-        std::fs::write(dest_dir.join("project.json"), init_json)
-            .map_err(|e| format!("Failed to write project.json: {e}"))?;
-
-        // Attach legacy video (or media) WITHOUT modifying source_dir
-        if let Some(ref video_rel) = legacy.video {
-            let legacy_video = source_dir.join(video_rel);
-            if legacy_video.is_file() {
-                if let Ok(mut updated) = self.attach_media(&pid, &legacy_video, media_mode) {
-                    // Fill any probe fields that might be missing with legacy values
-                    if let Some(ref mut m) = updated.media {
-                        if m.duration_ms == 0 && legacy.duration_ms > 0 {
-                            m.duration_ms = legacy.duration_ms;
-                        }
-                        if m.width.is_none() {
-                            m.width = legacy.width;
-                        }
-                        if m.height.is_none() {
-                            m.height = legacy.height;
-                        }
-                        if m.fps.is_none() {
-                            m.fps = legacy.fps;
-                        }
-                    }
-                    proj = updated;
-                    self.write_project(&pid, &mut proj, false)?;
-                }
-            }
-        }
-
-        // Copy work/separated if present so vocals.wav works immediately
-        let legacy_separated = source_dir.join("work").join("separated");
-        if legacy_separated.is_dir() {
-            let _ = copy_dir_recursive(&legacy_separated, &dest_dir.join("work").join("separated"));
-        }
-
-        // Import lyrics.lyricsfile.yaml + create an initial deduplicated history snapshot
-        let mut imported_hash: Option<String> = None;
-        let legacy_lyrics = source_dir.join(LYRICS_FILENAME);
-        if legacy_lyrics.is_file() {
-            let raw_yaml = std::fs::read_to_string(&legacy_lyrics)
-                .map_err(|e| format!("Failed to read legacy {LYRICS_FILENAME}: {e}"))?;
-            // Validate & preserve canonical YAML
-            let parsed_doc = lyricsfile::parse_yaml(&raw_yaml)?;
-            let dumped = lyricsfile::dump_yaml(&parsed_doc, false)?;
-            std::fs::write(dest_dir.join(LYRICS_FILENAME), dumped.as_bytes())
-                .map_err(|e| format!("Failed to write imported {LYRICS_FILENAME}: {e}"))?;
-            let hash = self.write_history_snapshot(&dest_dir, dumped.as_bytes())?;
-            imported_hash = Some(hash);
-        }
-
-        // Migrate save-history.jsonl (read-only on source)
-        let legacy_hist = source_dir.join(SAVE_HISTORY_FILENAME);
-        if legacy_hist.is_file() {
-            if let Ok(raw_hist) = std::fs::read_to_string(&legacy_hist) {
-                let mut migrated: Vec<SaveHistoryEntry> = raw_hist
-                    .lines()
-                    .filter_map(|l| serde_json::from_str::<SaveHistoryEntry>(l).ok())
-                    .collect();
-                if let (Some(last), Some(ref hash)) = (migrated.last_mut(), &imported_hash) {
-                    if last.hash.is_none() {
-                        last.hash = Some(hash.clone());
-                    }
-                }
-                let out_lines: Vec<String> = migrated
-                    .iter()
-                    .filter_map(|e| serde_json::to_string(e).ok())
-                    .collect();
-                if !out_lines.is_empty() {
-                    let _ = std::fs::write(
-                        dest_dir.join(SAVE_HISTORY_FILENAME),
-                        format!("{}\n", out_lines.join("\n")),
-                    );
-                }
-            }
-        } else if let Some(hash) = imported_hash {
-            if let Ok(Some(doc)) = self.read_doc(&pid) {
-                let words = doc
-                    .lines
-                    .iter()
-                    .map(|l| l.words.as_ref().map(|w| w.len()).unwrap_or(0))
-                    .sum();
-                let entry = SaveHistoryEntry {
-                    time: now,
-                    reason: "import".to_string(),
-                    lines: doc.lines.len(),
-                    words,
-                    hash: Some(hash),
-                };
-                let _ = self.append_save_history(&dest_dir, &entry);
-            }
-        }
-
-        self.get_project(&pid, media_server_port)
-    }
 }
 
-#[derive(Debug, Deserialize)]
-struct LegacyProjectJson {
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    created: u64,
-    #[serde(default)]
-    modified: u64,
-    #[serde(default)]
-    video: Option<String>,
-    #[serde(default)]
-    duration_ms: u64,
-    #[serde(default)]
-    width: Option<u32>,
-    #[serde(default)]
-    height: Option<u32>,
-    #[serde(default)]
-    fps: Option<f64>,
-    #[serde(default)]
-    synced: bool,
-    #[serde(default)]
-    meta: Option<SongMeta>,
-    #[serde(default)]
-    sequence: Option<SequenceConfig>,
-}
+const UNTITLED: &str = "Untitled Project";
 
-fn inspect_legacy_project_dir(dir: &Path) -> Option<LegacyProjectInfo> {
-    let raw = std::fs::read_to_string(dir.join("project.json")).ok()?;
-    let legacy: LegacyProjectJson = serde_json::from_str(&raw).ok()?;
-    let meta = legacy.meta.unwrap_or_default();
-    let has_video = legacy
-        .video
-        .as_deref()
-        .map(|v| dir.join(v).is_file())
-        .unwrap_or(false);
-    let has_lyrics = dir.join(LYRICS_FILENAME).is_file();
-    let has_vocals = dir
-        .join("work")
-        .join("separated")
-        .join("htdemucs")
-        .join("vocals.wav")
-        .is_file();
-    let dir_name = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("legacy")
-        .to_string();
-
-    Some(LegacyProjectInfo {
-        id: if legacy.id.is_empty() { dir_name.clone() } else { legacy.id },
-        name: if legacy.name.is_empty() { dir_name } else { legacy.name },
-        path: strip_verbatim_prefix(dir).to_string_lossy().to_string(),
-        title: meta.title,
-        artist: meta.artist,
-        has_video,
-        has_lyrics,
-        has_vocals,
-        synced: legacy.synced,
-        duration_ms: legacy.duration_ms,
-    })
+/// The user never gave it a title.
+pub fn is_blank_title(title: &str) -> bool {
+    let title = title.trim();
+    title.is_empty() || title.eq_ignore_ascii_case(UNTITLED)
 }
 
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
@@ -1200,18 +1084,19 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::core::lyricsfile::{Line, LyricsMetadata, Word};
+    use crate::core::tags::write_test_wav;
     use tempfile::tempdir;
 
     #[test]
     fn workspace_create_link_missing_and_deduplicated_snapshot_restore() {
         let ws_dir = tempdir().unwrap();
         let media_dir = tempdir().unwrap();
-        let fake_mp3 = media_dir.path().join("track.mp3");
-        std::fs::write(&fake_mp3, b"fake mp3 bytes").unwrap();
+        let song_file = media_dir.path().join("track.wav");
+        write_test_wav(&song_file, 1);
 
         let store = WorkspaceStore::new(ws_dir.path()).unwrap();
 
-        // Create project linking fake_mp3
+        // Create project linking song_file
         let bundle = store
             .create_project(
                 CreateProjectParams {
@@ -1222,7 +1107,7 @@ mod tests {
                         album: None,
                         language: Some("en".to_string()),
                     },
-                    media_path: Some(fake_mp3.to_string_lossy().to_string()),
+                    media_path: Some(song_file.to_string_lossy().to_string()),
                     media_mode: Some(MediaMode::Linked),
                 },
                 12345,
@@ -1246,6 +1131,8 @@ mod tests {
                 start_ms: 1000,
                 end_ms: 2000,
                 role: None,
+                shares_line: None,
+                untimed: None,
                 words: Some(vec![Word {
                     text: "Version ".to_string(),
                     start_ms: 1000,
@@ -1260,8 +1147,6 @@ mod tests {
                 project_id: pid.clone(),
                 doc: Some(doc_v1.clone()),
                 meta: None,
-                sequence: None,
-                karaoke_style: None,
                 synced: None,
                 reason: Some("manual".to_string()),
             })
@@ -1273,8 +1158,6 @@ mod tests {
                 project_id: pid.clone(),
                 doc: Some(doc_v1.clone()),
                 meta: None,
-                sequence: None,
-                karaoke_style: None,
                 synced: None,
                 reason: Some("autosave".to_string()),
             })
@@ -1288,8 +1171,6 @@ mod tests {
                 project_id: pid.clone(),
                 doc: Some(doc_v2.clone()),
                 meta: None,
-                sequence: None,
-                karaoke_style: None,
                 synced: None,
                 reason: Some("manual".to_string()),
             })
@@ -1315,90 +1196,36 @@ mod tests {
         assert_eq!(restored.doc.unwrap().lines[0].text, "Version one");
 
         // Delete the linked external media -> missing: true on load!
-        std::fs::remove_file(&fake_mp3).unwrap();
+        std::fs::remove_file(&song_file).unwrap();
         let loaded = store.get_project(&pid, 12345).unwrap();
         assert_eq!(loaded.project.media.as_ref().unwrap().missing, Some(true));
     }
 
     #[test]
-    fn synthetic_legacy_project_import_preserves_source_readonly() {
-        let legacy_root = tempdir().unwrap();
-        let legacy_proj = legacy_root.path().join("Artist---Track");
-        std::fs::create_dir_all(legacy_proj.join("work/separated/htdemucs")).unwrap();
-
-        std::fs::write(
-            legacy_proj.join("project.json"),
-            r#"{
-              "id": "Artist---Track",
-              "name": "Artist - Track",
-              "created": 1700000000000,
-              "modified": 1700000005000,
-              "video": "video.mp4",
-              "duration_ms": 15000,
-              "width": 1280,
-              "height": 720,
-              "fps": 30.0,
-              "synced": true,
-              "meta": { "title": "Track", "artist": "Artist", "album": "LP", "language": "en" },
-              "sequence": { "preset": "16:9", "width": 1920, "height": 1080, "fit": "cover" }
-            }"#,
+    fn older_projects_and_settings_with_removed_fields_still_load() {
+        let project: Project = serde_json::from_str(
+            r##"{"id":"a","name":"Old","created":1,"modified":2,
+                "sequence":{"preset":"16:9","width":1920,"height":1080,"fit":"cover"},
+                "karaoke_style":{"sweep":"kf","font_family":"Inter","active_color":"#FACC15"}}"##,
         )
         .unwrap();
-        std::fs::write(legacy_proj.join("video.mp4"), b"dummy video bytes").unwrap();
-        std::fs::write(
-            legacy_proj.join("work/separated/htdemucs/vocals.wav"),
-            b"dummy vocals wav",
+        assert_eq!(project.name, "Old");
+
+        let settings: AppSettings = serde_json::from_str(
+            r#"{"workspace_dir":"W","python_env_mode":"linked","linked_python_path":"P",
+                "prefer_nvenc":true,"autosave_mode":5,"vram_idle_unload_sec":0,"latency_ms":40}"#,
         )
         .unwrap();
-        std::fs::write(
-            legacy_proj.join(LYRICS_FILENAME),
-            "version: '1.0'\nmetadata:\n  title: Track\n  artist: Artist\n  album: LP\n  duration_ms: 15000\n  instrumental: false\n  language: en\nlines:\n- text: Hello legacy\n  start_ms: 1000\n  end_ms: 3000\n",
-        )
-        .unwrap();
-        std::fs::write(
-            legacy_proj.join(SAVE_HISTORY_FILENAME),
-            "{\"time\": 1700000005000, \"reason\": \"manual\", \"lines\": 1, \"words\": 0}\n",
-        )
-        .unwrap();
-
-        // Scan
-        let scanned = WorkspaceStore::scan_legacy_projects(Some(legacy_root.path())).unwrap();
-        assert_eq!(scanned.len(), 1);
-        assert!(scanned[0].has_video);
-        assert!(scanned[0].has_lyrics);
-        assert!(scanned[0].has_vocals);
-
-        // Import into fresh workspace (linked mode)
-        let ws_dir = tempdir().unwrap();
-        let store = WorkspaceStore::new(ws_dir.path()).unwrap();
-        let bundle = store
-            .import_legacy_project(&legacy_proj, MediaMode::Linked, 9999)
-            .unwrap();
-
-        assert_eq!(bundle.project.meta.title, "Track");
-        assert_eq!(bundle.project.meta.artist, "Artist");
-        assert!(bundle.project.synced);
-        assert!(bundle.has_vocals);
-        assert_eq!(bundle.project.sequence.preset, "16:9");
-        assert_eq!(bundle.project.sequence.fit, SequenceFit::Cover);
-        assert_eq!(bundle.doc.as_ref().unwrap().lines.len(), 1);
-        assert_eq!(bundle.doc.as_ref().unwrap().lines[0].text, "Hello legacy");
-        assert_eq!(bundle.project.media.as_ref().unwrap().duration_ms, 15000);
-        assert_eq!(bundle.project.media.as_ref().unwrap().width, Some(1280));
-        assert_eq!(bundle.project.media.as_ref().unwrap().mode, MediaMode::Linked);
-
-        // Migrated save history should now have a restorable snapshot hash
-        let hist = store.get_save_history(&bundle.project.id).unwrap();
-        assert_eq!(hist.len(), 1);
-        assert!(hist[0].hash.is_some());
+        assert_eq!(settings.latency_ms, 40);
+        assert!(!serde_json::to_string(&settings).unwrap().contains("linked_python_path"));
     }
 
     #[test]
-    fn copied_media_mode_and_autosave_serde() {
+    fn copied_media_stays_when_the_original_is_deleted() {
         let ws_dir = tempdir().unwrap();
         let src_dir = tempdir().unwrap();
-        let src_audio = src_dir.path().join("demo.flac");
-        std::fs::write(&src_audio, b"fake flac payload").unwrap();
+        let src_audio = src_dir.path().join("demo.wav");
+        write_test_wav(&src_audio, 1);
 
         let store = WorkspaceStore::new(ws_dir.path()).unwrap();
         let bundle = store
@@ -1416,27 +1243,266 @@ mod tests {
         let pid = bundle.project.id.clone();
         let media = bundle.project.media.as_ref().unwrap();
         assert_eq!(media.mode, MediaMode::Copied);
-        assert_eq!(media.path, "media.flac");
+        assert_eq!(media.path, "media.wav");
         assert_eq!(media.kind, MediaKind::Audio);
 
         // Even after deleting original external file, copied media stays present!
         std::fs::remove_file(&src_audio).unwrap();
         let reloaded = store.get_project(&pid, 0).unwrap();
         assert_eq!(reloaded.project.media.as_ref().unwrap().missing, Some(false));
+    }
 
-        // Verify AutosaveMode JSON round-trip matches TypeScript `'off' | 'change' | number`
-        assert_eq!(serde_json::to_string(&AutosaveMode::Minutes(5)).unwrap(), "5");
-        assert_eq!(
-            serde_json::to_string(&AutosaveMode::Mode("off".to_string())).unwrap(),
-            "\"off\""
-        );
-        assert_eq!(
-            serde_json::from_str::<AutosaveMode>("10").unwrap(),
-            AutosaveMode::Minutes(10)
-        );
-        assert_eq!(
-            serde_json::from_str::<AutosaveMode>("\"change\"").unwrap(),
-            AutosaveMode::Mode("change".to_string())
-        );
+    #[test]
+    fn attach_media_clears_stale_work_cache_when_replacing_media() {
+        let ws_dir = tempdir().unwrap();
+        let media_dir = tempdir().unwrap();
+        let first_track = media_dir.path().join("first.wav");
+        let second_track = media_dir.path().join("second.wav");
+        write_test_wav(&first_track, 1);
+        write_test_wav(&second_track, 2);
+
+        let store = WorkspaceStore::new(ws_dir.path()).unwrap();
+        let bundle = store
+            .create_project(
+                CreateProjectParams {
+                    name: "Cache Test".to_string(),
+                    meta: PartialSongMeta::default(),
+                    media_path: Some(first_track.to_string_lossy().to_string()),
+                    media_mode: Some(MediaMode::Linked),
+                },
+                0,
+            )
+            .unwrap();
+        let pid = bundle.project.id;
+        let work_dir = store.project_dir(&pid).unwrap().join("work");
+
+        // Populate stale work cache artifacts from the first track
+        std::fs::create_dir_all(work_dir.join("separated").join("htdemucs")).unwrap();
+        std::fs::write(work_dir.join("source.wav"), b"old wav").unwrap();
+        std::fs::write(work_dir.join("audio.peaks.bin"), b"old audio peaks").unwrap();
+        std::fs::write(work_dir.join("audio.peaks.bin.meta.json"), b"{}").unwrap();
+        std::fs::write(work_dir.join("vocals.peaks.bin"), b"old vocals peaks").unwrap();
+        std::fs::write(work_dir.join("vocals.peaks.bin.meta.json"), b"{}").unwrap();
+        std::fs::write(
+            work_dir.join("separated").join("htdemucs").join("vocals.wav"),
+            b"old separated vocals",
+        )
+        .unwrap();
+
+        // Replace media on project that already had media
+        let updated = store
+            .attach_media(&pid, &second_track, MediaMode::Linked)
+            .unwrap();
+        assert!(updated.media.unwrap().path.ends_with("second.wav"));
+
+        assert!(!work_dir.join("source.wav").exists());
+        assert!(!work_dir.join("audio.peaks.bin").exists());
+        assert!(!work_dir.join("audio.peaks.bin.meta.json").exists());
+        assert!(!work_dir.join("vocals.peaks.bin").exists());
+        assert!(!work_dir.join("vocals.peaks.bin.meta.json").exists());
+        assert!(!work_dir.join("separated").exists());
+    }
+
+    fn doc_with(texts: &[&str]) -> LyricsDoc {
+        LyricsDoc {
+            metadata: LyricsMetadata {
+                title: "Harbor".to_string(),
+                artist: "Tester".to_string(),
+                language: "id".to_string(),
+                ..Default::default()
+            },
+            lines: texts
+                .iter()
+                .enumerate()
+                .map(|(i, text)| Line {
+                    text: text.to_string(),
+                    start_ms: i as u64 * 1000,
+                    end_ms: i as u64 * 1000 + 900,
+                    role: None,
+                    shares_line: None,
+                    untimed: None,
+                    words: None,
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn new_project(store: &WorkspaceStore, name: &str) -> String {
+        let params = CreateProjectParams {
+            name: name.to_string(),
+            meta: PartialSongMeta::default(),
+            media_path: None,
+            media_mode: None,
+        };
+        store.create_project(params, 0).unwrap().project.id
+    }
+
+    fn save(store: &WorkspaceStore, pid: &str, texts: &[&str], reason: &str) {
+        store
+            .save_project(SaveProjectParams {
+                project_id: pid.to_string(),
+                doc: Some(doc_with(texts)),
+                meta: None,
+                synced: None,
+                reason: Some(reason.to_string()),
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn damaged_lyrics_open_as_the_newest_good_version() {
+        let ws = tempdir().unwrap();
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        let pid = new_project(&store, "Harbor");
+        let dir = ws.path().join(&pid);
+        save(&store, &pid, &["one"], "manual");
+        save(&store, &pid, &["one", "two"], "manual");
+        assert!(store.get_project(&pid, 0).unwrap().recovered.is_empty());
+
+        // The newest version is cut short as well, so only the first one is still complete.
+        let newest = store.get_save_history(&pid).unwrap()[0].hash.clone().unwrap();
+        std::fs::write(dir.join("history").join(format!("{newest}.yaml")), "version: '1.0'\n").unwrap();
+        std::fs::write(dir.join(LYRICS_FILENAME), "lines:\n- text: 'one").unwrap();
+
+        let bundle = store.get_project(&pid, 0).unwrap();
+        assert_eq!(bundle.recovered, ["lyrics"]);
+        assert_eq!(bundle.doc.unwrap().lines.len(), 1);
+        assert!(dir.join(format!("{LYRICS_FILENAME}.damaged")).is_file());
+        assert!(store.get_project(&pid, 0).unwrap().recovered.is_empty(), "repaired on disk");
+
+        // Without any version left the project still opens, so the user can add the lyrics again.
+        std::fs::remove_dir_all(dir.join("history")).unwrap();
+        std::fs::remove_file(dir.join(format!("{LYRICS_FILENAME}.bak"))).unwrap();
+        std::fs::write(dir.join(LYRICS_FILENAME), "").unwrap();
+        let bundle = store.get_project(&pid, 0).unwrap();
+        assert_eq!(bundle.recovered, ["lyrics-lost"]);
+        assert!(bundle.doc.is_none());
+    }
+
+    #[test]
+    fn a_damaged_project_file_never_hides_the_project() {
+        let ws = tempdir().unwrap();
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        let pid = new_project(&store, "My Harbor");
+        let dir = ws.path().join(&pid);
+        save(&store, &pid, &["one"], "manual");
+
+        std::fs::write(dir.join(PROJECT_FILENAME), "").unwrap();
+        assert_eq!(store.list_projects(0).unwrap()[0].name, "My Harbor");
+        let bundle = store.get_project(&pid, 0).unwrap();
+        assert_eq!(bundle.recovered, ["details"]);
+        assert_eq!(bundle.project.name, "My Harbor");
+        assert!(store.get_project(&pid, 0).unwrap().recovered.is_empty(), "repaired on disk");
+
+        // Projects from before this version have no backup: rebuilt from the lyrics.
+        std::fs::write(dir.join(PROJECT_FILENAME), "{\"id\":").unwrap();
+        std::fs::remove_file(dir.join(PROJECT_BACKUP_FILENAME)).unwrap();
+        let project = store.get_project(&pid, 0).unwrap().project;
+        assert_eq!((project.id.as_str(), project.name.as_str()), (pid.as_str(), "Harbor"));
+        assert_eq!(project.meta.artist, "Tester");
+        assert_eq!(project.meta.language, "id");
+        assert!(!project.synced);
+    }
+
+    #[test]
+    fn a_project_with_an_unusable_song_is_not_created() {
+        let ws = tempdir().unwrap();
+        let songs = tempdir().unwrap();
+        let broken = songs.path().join("broken.mp3");
+        std::fs::write(&broken, b"not a song").unwrap();
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        for path in [broken, songs.path().join("gone.mp3")] {
+            let params = CreateProjectParams {
+                name: "Harbor".to_string(),
+                meta: PartialSongMeta::default(),
+                media_path: Some(path.to_string_lossy().to_string()),
+                media_mode: None,
+            };
+            assert!(store.create_project(params, 0).is_err());
+            assert_eq!(std::fs::read_dir(ws.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn an_untitled_project_takes_the_name_of_its_song() {
+        let ws = tempdir().unwrap();
+        let songs = tempdir().unwrap();
+        let song = songs.path().join("Midnight Harbor.wav");
+        write_test_wav(&song, 1);
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        let pid = new_project(&store, "");
+        let project = store.relink_media(&pid, &song).unwrap();
+        assert_eq!((project.name.as_str(), project.meta.title.as_str()), ("Midnight Harbor", "Midnight Harbor"));
+
+        // A title the user chose stays, and renaming changes what the app shows.
+        let renamed = store.rename_project(&pid, " My song ").unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.meta.title.as_str()), ("My song", "My song"));
+        assert_eq!(store.relink_media(&pid, &song).unwrap().meta.title, "My song");
+        assert!(!store.list_projects(0).unwrap()[0].media_copied);
+    }
+
+    #[test]
+    fn deleting_removes_the_whole_project_and_never_reuses_its_name() {
+        let ws = tempdir().unwrap();
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        let first = new_project(&store, "Song A");
+        // Left behind by an earlier delete.
+        std::fs::create_dir(ws.path().join(".deleted-old-1")).unwrap();
+        std::fs::write(ws.path().join(".deleted-old-1").join(PROJECT_FILENAME), "{}").unwrap();
+        assert_eq!(store.list_projects(0).unwrap().len(), 1);
+
+        store.delete_project(&first).unwrap();
+        assert_eq!(std::fs::read_dir(ws.path()).unwrap().count(), 0);
+        assert_ne!(new_project(&store, "Song A"), first);
+    }
+
+    #[test]
+    fn autosaves_do_not_push_other_versions_out_of_the_history() {
+        let ws = tempdir().unwrap();
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        let pid = new_project(&store, "Harbor");
+        let dir = ws.path().join(&pid);
+        save(&store, &pid, &["one"], "manual");
+        save(&store, &pid, &["one", "two"], "autosave");
+        save(&store, &pid, &["one", "two", "three"], "autosave");
+        save(&store, &pid, &["1", "2", "3", "4"], "autosave");
+
+        let lines = || -> Vec<(String, usize)> {
+            let entries = store.get_save_history(&pid).unwrap();
+            entries.into_iter().map(|e| (e.reason, e.lines)).collect()
+        };
+        assert_eq!(lines(), [("autosave".to_string(), 4), ("manual".to_string(), 1)]);
+        assert_eq!(std::fs::read_dir(dir.join("history")).unwrap().count(), 2);
+
+        // The last autosave is far enough from the version before it, so it stays.
+        let mut entries = read_history_entries(&dir);
+        entries[0].time -= AUTOSAVE_KEEP_EVERY_MS;
+        let raw: Vec<String> = entries.iter().map(|e| serde_json::to_string(e).unwrap()).collect();
+        std::fs::write(dir.join(SAVE_HISTORY_FILENAME), raw.join("\n") + "\n").unwrap();
+        save(&store, &pid, &["five"], "autosave");
+        assert_eq!(lines().len(), 3);
+    }
+
+    #[test]
+    fn details_saved_while_a_song_is_added_are_kept() {
+        let ws = tempdir().unwrap();
+        let songs = tempdir().unwrap();
+        let song = songs.path().join("song.wav");
+        write_test_wav(&song, 1200);
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        let pid = new_project(&store, "Harbor");
+
+        std::thread::scope(|scope| {
+            let adding = scope.spawn(|| store.attach_media(&pid, &song, MediaMode::Copied).unwrap());
+            let mut i = 0;
+            while !adding.is_finished() {
+                i += 1;
+                store.update_project(&pid, |p| p.meta.album = format!("Album {i}")).unwrap();
+            }
+            let project = store.read_project(&pid).unwrap();
+            assert!(project.media.is_some(), "the song must not be lost either");
+            assert_eq!(project.meta.album, format!("Album {i}"));
+        });
     }
 }

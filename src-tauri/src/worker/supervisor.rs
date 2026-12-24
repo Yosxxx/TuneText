@@ -1,8 +1,9 @@
 use crate::core::ffmpeg;
 use crate::core::jobs::{EngineState, EngineStatus};
-use crate::core::projects::AppSettings;
+use crate::core::logger;
 use crate::worker::bootstrap;
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,45 +36,44 @@ pub struct WorkerProgress {
 
 /// Manages the persistent warm Python AI sidecar process over JSON-Lines stdio RPC,
 /// tracking GPU VRAM state and enforcing idle auto-unload.
+/// GPU memory is released after this long without AI work.
+const IDLE_UNLOAD: Duration = Duration::from_secs(300);
+
 pub struct WorkerSupervisor {
     proc: Arc<Mutex<Option<RunningProcess>>>,
     status: Arc<RwLock<EngineStatus>>,
-    nvenc_available: bool,
 }
 
 impl WorkerSupervisor {
-    pub fn new(nvenc_available: bool) -> Self {
+    pub fn new() -> Self {
         let initial = EngineStatus {
             state: EngineState::Idle,
-            device: "CUDA".to_string(),
-            model: Some("large-v3-turbo".to_string()),
+            device: "auto".to_string(),
+            model: None,
             vram_mb: None,
-            nvenc_available,
             ffmpeg_path: ffmpeg::ffmpeg_path().map(|p| p.to_string_lossy().to_string()),
         };
 
         Self {
             proc: Arc::new(Mutex::new(None)),
             status: Arc::new(RwLock::new(initial)),
-            nvenc_available,
         }
     }
 
-    pub fn current_status(&self, settings: &AppSettings) -> EngineStatus {
+    pub fn current_status(&self) -> EngineStatus {
         let mut st = self
             .status
             .read()
             .map(|g| g.clone())
             .unwrap_or_else(|_| EngineStatus {
                 state: EngineState::Idle,
-                device: "CPU".to_string(),
-                model: Some("large-v3-turbo".to_string()),
+                device: "auto".to_string(),
+                model: None,
                 vram_mb: None,
-                nvenc_available: self.nvenc_available,
                 ffmpeg_path: ffmpeg::ffmpeg_path().map(|p| p.to_string_lossy().to_string()),
             });
 
-        if st.state == EngineState::Idle && bootstrap::resolve_active_python(settings).is_err() {
+        if st.state == EngineState::Idle && bootstrap::engine_python().is_err() {
             st.state = EngineState::Unconfigured;
         }
         st
@@ -96,30 +96,18 @@ impl WorkerSupervisor {
     }
 
     /// Spawn a background watchdog that automatically sends `unload` if the worker
-    /// has stayed warm without activity past `settings.vram_idle_unload_sec`.
-    pub fn spawn_idle_watchdog(
-        self: &Arc<Self>,
-        settings: Arc<RwLock<AppSettings>>,
-        app: AppHandle,
-    ) {
+    /// has stayed warm without activity past `IDLE_UNLOAD`.
+    pub fn spawn_idle_watchdog(self: &Arc<Self>, app: AppHandle) {
         let sup = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_secs(15));
             loop {
                 ticker.tick().await;
-                let idle_limit_sec = settings
-                    .read()
-                    .map(|s| s.vram_idle_unload_sec)
-                    .unwrap_or(300);
-                if idle_limit_sec == 0 {
-                    continue;
-                }
-
                 let should_unload = {
                     let guard = sup.proc.lock().await;
                     match guard.as_ref() {
                         Some(rp) if rp.is_warm => {
-                            rp.last_used.elapsed() >= Duration::from_secs(idle_limit_sec as u64)
+                            rp.last_used.elapsed() >= IDLE_UNLOAD
                         }
                         _ => false,
                     }
@@ -132,7 +120,38 @@ impl WorkerSupervisor {
         });
     }
 
+    fn prepend_dirs_to_path(prepend: &[PathBuf], existing: Option<&std::ffi::OsStr>) -> Option<OsString> {
+        let mut merged: Vec<PathBuf> = Vec::new();
+        for dir in prepend {
+            if !dir.as_os_str().is_empty() && !merged.iter().any(|p| p == dir) {
+                merged.push(dir.clone());
+            }
+        }
+        if let Some(raw) = existing {
+            for dir in std::env::split_paths(raw) {
+                if !merged.iter().any(|p| p == &dir) {
+                    merged.push(dir);
+                }
+            }
+        }
+        if merged.is_empty() {
+            None
+        } else {
+            std::env::join_paths(merged).ok()
+        }
+    }
+
     async fn spawn_worker(python_path: &Path, worker_script: &Path) -> Result<RunningProcess, String> {
+        logger::log_event(
+            "INFO",
+            "worker",
+            &format!(
+                "Spawning Python AI worker: python={} script={}",
+                python_path.display(),
+                worker_script.display()
+            ),
+        );
+
         let mut cmd = Command::new(python_path);
         cmd.arg("-u")
             .arg(worker_script)
@@ -142,6 +161,17 @@ impl WorkerSupervisor {
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUNBUFFERED", "1")
             .kill_on_drop(true);
+
+        let mut prepend_dirs = Vec::new();
+        if let Some(dir) = ffmpeg::ffmpeg_path().and_then(|p| p.parent().map(PathBuf::from)) {
+            prepend_dirs.push(dir);
+        }
+        if let Some(dir) = ffmpeg::ffprobe_path().and_then(|p| p.parent().map(PathBuf::from)) {
+            prepend_dirs.push(dir);
+        }
+        if let Some(joined_path) = Self::prepend_dirs_to_path(&prepend_dirs, std::env::var_os("PATH").as_deref()) {
+            cmd.env("PATH", joined_path);
+        }
 
         #[cfg(windows)]
         {
@@ -174,6 +204,8 @@ impl WorkerSupervisor {
         if parsed.get("type").and_then(|v| v.as_str()) != Some("ready") {
             return Err(format!("Unexpected worker startup message: {ready_line}"));
         }
+
+        logger::log_event("INFO", "worker", "Python AI worker ready");
 
         Ok(RunningProcess {
             python_path: python_path.to_path_buf(),
@@ -230,6 +262,7 @@ impl WorkerSupervisor {
             match Self::spawn_worker(python_path, worker_script).await {
                 Ok(rp) => *guard = Some(rp),
                 Err(err) => {
+                    logger::log_event("ERROR", "worker", &format!("Worker spawn failed: {err}"));
                     self.update_status(app, |st| {
                         st.state = EngineState::Error;
                     });
@@ -283,16 +316,20 @@ impl WorkerSupervisor {
                 Ok(Ok(Some(l))) => l,
                 Ok(Ok(None)) => {
                     *guard = None;
+                    logger::log_event("ERROR", "worker", "Python AI worker terminated unexpectedly");
                     self.update_status(app, |st| {
                         st.state = EngineState::Error;
+                        st.model = None;
                         st.vram_mb = None;
                     });
                     return Err("Python AI worker terminated unexpectedly".to_string());
                 }
                 Ok(Err(e)) => {
                     *guard = None;
+                    logger::log_event("ERROR", "worker", &format!("Error reading from AI worker: {e}"));
                     self.update_status(app, |st| {
                         st.state = EngineState::Error;
+                        st.model = None;
                         st.vram_mb = None;
                     });
                     return Err(format!("Error reading from AI worker: {e}"));
@@ -348,12 +385,14 @@ impl WorkerSupervisor {
                         rp.is_warm = false;
                         self.update_status(app, |st| {
                             st.state = EngineState::Idle;
+                            st.model = None;
                             st.vram_mb = None;
                         });
                     } else if cmd_name == "separate" {
                         rp.is_warm = false;
                         self.update_status(app, |st| {
                             st.state = EngineState::Idle;
+                            st.model = None;
                             st.vram_mb = None;
                         });
                     }
@@ -366,6 +405,11 @@ impl WorkerSupervisor {
                         .and_then(|v| v.as_str())
                         .unwrap_or("Unknown worker error")
                         .to_string();
+                    logger::log_event(
+                        "ERROR",
+                        "worker",
+                        &format!("Worker command '{cmd_name}' failed: {err_msg}"),
+                    );
                     self.update_status(app, |st| {
                         st.state = if rp.is_warm {
                             EngineState::Warm
@@ -404,8 +448,11 @@ impl WorkerSupervisor {
         }
         drop(guard);
 
+        logger::log_event("INFO", "worker", "Unloaded Python AI worker VRAM");
+
         self.update_status(app, |st| {
             st.state = EngineState::Idle;
+            st.model = None;
             st.vram_mb = None;
         });
 
@@ -415,10 +462,9 @@ impl WorkerSupervisor {
             .map(|g| g.clone())
             .unwrap_or_else(|_| EngineStatus {
                 state: EngineState::Idle,
-                device: "CUDA".to_string(),
-                model: Some("large-v3-turbo".to_string()),
+                device: "auto".to_string(),
+                model: None,
                 vram_mb: None,
-                nvenc_available: self.nvenc_available,
                 ffmpeg_path: ffmpeg::ffmpeg_path().map(|p| p.to_string_lossy().to_string()),
             }))
     }
@@ -427,11 +473,32 @@ impl WorkerSupervisor {
         let mut guard = self.proc.lock().await;
         if let Some(mut rp) = guard.take() {
             let _ = rp.child.kill().await;
+            logger::log_event("WARN", "worker", "Killed Python AI worker process");
         }
         drop(guard);
         self.update_status(app, |st| {
             st.state = EngineState::Idle;
+            st.model = None;
             st.vram_mb = None;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepend_dirs_to_path_puts_ffmpeg_first_and_deduplicates() {
+        let dir_a = PathBuf::from(r"C:\ffmpeg\bin");
+        let dir_b = PathBuf::from(r"C:\other\bin");
+        let existing = std::env::join_paths([&dir_b, &dir_a]).unwrap();
+        let merged = WorkerSupervisor::prepend_dirs_to_path(
+            &[dir_a.clone(), dir_a.clone()],
+            Some(existing.as_os_str()),
+        )
+        .unwrap();
+        let parts: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+        assert_eq!(parts, vec![dir_a, dir_b]);
     }
 }

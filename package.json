@@ -2,7 +2,7 @@
   "name": "tunetext",
   "private": true,
   "version": "0.1.0",
-  "description": "DAW/NLE-grade desktop studio for word-by-word lyric synchronization and karaoke video production",
+  "description": "Desktop app that times song lyrics word by word and exports them as YAML",
   "type": "module",
   "scripts": {
     "dev": "vite",

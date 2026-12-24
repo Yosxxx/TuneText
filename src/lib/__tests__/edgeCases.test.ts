@@ -66,8 +66,8 @@ describe('Gate 2 boundary, scaling, and edge-case checks (passing)', () => {
     const tapped = tapStampWord(allParked, 0, 0, 1100)
     assert.equal(tapped.doc.lines[0].words![0]._parked, undefined)
     assert.equal(tapped.doc.lines[0].words![0].start_ms, 1100)
-    assert.equal(tapped.nextLineIdx, null)
-    assert.equal(tapped.nextWordIdx, null)
+    // The next word is the next one sung, also when it has no time yet.
+    assert.deepEqual([tapped.nextLineIdx, tapped.nextWordIdx], [0, 1])
 
     const zeroDur = makeDoc([makeLine(1000, 1000, [])])
     assert.deepEqual(
@@ -285,7 +285,9 @@ describe('Gate 2 reproducible edge-case regressions', () => {
     ])
     const overlapIssue = scanIssues(doc).find((i) => i.kind === 'line_overlap')
     assert.ok(overlapIssue)
-    const trimFix = overlapIssue.quickFixes.find((f) => f.kind === 'trim_overlap')!
+    // Word b starts after the next line, so the fix would crush it and is not offered.
+    assert.equal(overlapIssue.quickFixes.some((f) => f.kind === 'trim_overlap'), false)
+    const trimFix = { kind: 'trim_overlap' as const, label: '', lineIdx: 1, otherLineIdx: 0 }
     const fixed = applyQuickFix(doc, trimFix)
     const prevLine = fixed.lines[0]
     const lastWord = prevLine.words![1]

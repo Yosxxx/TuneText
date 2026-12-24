@@ -1,4 +1,4 @@
-import { getParkedChipWidth, type TrackHeights, type TrackLayout } from '@/engine/timeline/renderer'
+import { getParkedChipWidth, getWordLane, wordsAreOneBlock, type TrackHeights, type TrackLayout } from '@/engine/timeline/renderer'
 import type { Line } from '@/types/lyrics'
 
 export type TimelineHitType =
@@ -95,18 +95,13 @@ export function hitTestTimeline(
 
   // 3. Words track (including explicit breath-gap end handles and breath-gap hatch zone)
   if (y >= layout.wordsY && y < layout.parkedY) {
-    const wordPad = 4
-    const wordH = Math.max(18, heights.words - wordPad * 2)
-    const wy = layout.wordsY + wordPad
-    if (y < wy || y > wy + wordH) {
-      return { type: 'empty', timeMs }
-    }
-
     let breathGapMatch: { lineIdx: number; wordIdx: number } | undefined
 
     for (let li = lines.length - 1; li >= 0; li--) {
       const line = lines[li]
       const words = line.words ?? []
+      const lane = getWordLane(heights, layout, hasAnySubLane, subLanes[li] ?? 0)
+      if (y < lane.y || y > lane.y + lane.height || wordsAreOneBlock(line, pps)) continue
 
       for (let wi = words.length - 1; wi >= 0; wi--) {
         const w = words[wi]
