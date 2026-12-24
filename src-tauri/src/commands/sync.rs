@@ -557,6 +557,11 @@ pub fn run_auto_sync(
             }
         };
 
+        // Cancelled, or the project was deleted: nothing may be written any more.
+        if cancel.load(Ordering::SeqCst) {
+            return;
+        }
+
         let lyrics_path = project_dir.join("lyrics.lyricsfile.yaml");
         if lyrics_path.is_file() {
             let _ = std::fs::copy(&lyrics_path, project_dir.join("lyrics.lyricsfile.yaml.prealign.bak"));
@@ -877,6 +882,11 @@ pub fn run_resync_range(
             }
         };
 
+        // Cancelled, or the project was deleted: nothing may be written any more.
+        if cancel.load(Ordering::SeqCst) {
+            return;
+        }
+
         let lyrics_path = project_dir.join("lyrics.lyricsfile.yaml");
         if lyrics_path.is_file() {
             let _ = std::fs::copy(&lyrics_path, project_dir.join("lyrics.lyricsfile.yaml.prerange.bak"));
@@ -1016,6 +1026,11 @@ pub fn download_media_url(
         };
         let file_path = PathBuf::from(file_path_str);
 
+        if cancel.load(Ordering::SeqCst) {
+            let _ = std::fs::remove_dir_all(&dl_dir);
+            return;
+        }
+
         jobs.update_progress(&job_id, Some("Adding the song…"), Some(0.97), None, Some(&app_handle));
         let pid_c = project_id.clone();
         let ws_c = workspace_dir.clone();
@@ -1024,18 +1039,11 @@ pub fn download_media_url(
         let data_c = data.clone();
         let attach_res = tokio::task::spawn_blocking(move || {
             let s = WorkspaceStore::new(&ws_c)?;
-            let mut proj = s.attach_media(&pid_c, &fp_c, MediaMode::Copied)?;
+            s.attach_media(&pid_c, &fp_c, MediaMode::Copied)?;
             let _ = std::fs::remove_dir_all(&dl_dir_c);
-            if apply_ytdlp_metadata_backfill(&mut proj.meta, &data_c) {
-                proj = s.save_project(SaveProjectParams {
-                    project_id: pid_c,
-                    doc: None,
-                    meta: Some(proj.meta.clone()),
-                    synced: None,
-                    reason: None,
-                })?;
-            }
-            Ok::<_, String>(proj)
+            s.update_project(&pid_c, |proj| {
+                apply_ytdlp_metadata_backfill(&mut proj.meta, &data_c);
+            })
         })
         .await;
 

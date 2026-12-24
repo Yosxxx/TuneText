@@ -271,6 +271,15 @@ impl JobManager {
         Ok(())
     }
 
+    /// Stop everything that still works on a project.
+    pub fn cancel_project_jobs(&self, project_id: &str, app: Option<&AppHandle>) {
+        for job in self.list_jobs() {
+            if job.project_id == project_id && job.status == JobStatus::Running {
+                let _ = self.cancel_job(&job.id, app);
+            }
+        }
+    }
+
     pub fn get_job(&self, job_id: &str) -> Result<JobInfo, String> {
         let guard = self
             .jobs
@@ -325,5 +334,23 @@ mod tests {
         let cancelled = mgr.get_job(&job.id).unwrap();
         assert_eq!(cancelled.status, JobStatus::Cancelled);
         assert_eq!(mgr.list_jobs().len(), 1);
+    }
+
+    #[test]
+    fn cancelling_a_project_stops_only_its_own_jobs() {
+        let mgr = JobManager::new();
+        let (sync, sync_flag) = mgr.create_job("sync", "song-a", "", None);
+        let (download, download_flag) = mgr.create_job("download", "song-a", "", None);
+        let (other, other_flag) = mgr.create_job("sync", "song-b", "", None);
+        mgr.finish_job(&download.id, None, None);
+
+        mgr.cancel_project_jobs("song-a", None);
+
+        assert!(sync_flag.load(Ordering::SeqCst));
+        assert_eq!(mgr.get_job(&sync.id).unwrap().status, JobStatus::Cancelled);
+        assert!(!download_flag.load(Ordering::SeqCst));
+        assert_eq!(mgr.get_job(&download.id).unwrap().status, JobStatus::Done);
+        assert!(!other_flag.load(Ordering::SeqCst));
+        assert_eq!(mgr.get_job(&other.id).unwrap().status, JobStatus::Running);
     }
 }

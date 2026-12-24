@@ -40,6 +40,7 @@ import { VideoQualitySelect } from '@/components/workspace/VideoQualitySelect'
 import { downloadSong, isSongLink } from '@/lib/syncController'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
+import { useJobsStore } from '@/store/jobsStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 import type { ExtractedTags, MediaMode, ProjectSummary } from '@/types/project'
@@ -274,6 +275,10 @@ export function ProjectCard({
   onConfirmDelete: () => void
 }) {
   const [imgFailed, setImgFailed] = useState(false)
+  /** AI or a download still works on this project. Deleting it stops that. */
+  const busy = useJobsStore((s) =>
+    Object.values(s.jobs).some((j) => j.project_id === project.id && j.status === 'running'),
+  )
   const coverSrc =
     project.cover_art_url ||
     (isTauriRuntime() && mediaServerPort > 0 && project.has_media
@@ -379,7 +384,7 @@ export function ProjectCard({
                   variant="destructive"
                   onClick={onConfirmDelete}
                 >
-                  Confirm
+                  {busy ? 'Stop and delete' : 'Confirm'}
                 </Button>
                 <Button
                   size="xs"
