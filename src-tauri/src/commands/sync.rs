@@ -2,7 +2,7 @@ use crate::core::ffmpeg;
 use crate::core::jobs::JobInfo;
 use crate::core::logger;
 use crate::core::lyricsfile::{Line, LyricsDoc, LyricsMetadata, SongMeta, Word};
-use crate::core::projects::{MediaMode, SaveProjectParams, WorkspaceStore};
+use crate::core::projects::{is_blank_title, MediaMode, SaveProjectParams, WorkspaceStore};
 use crate::core::waveform;
 use crate::state::AppState;
 use crate::worker::bootstrap;
@@ -106,9 +106,7 @@ fn merge_aligned_lines(
 
 fn apply_ytdlp_metadata_backfill(meta: &mut SongMeta, data: &serde_json::Value) -> bool {
     let mut changed = false;
-    let title_is_blank_or_placeholder = meta.title.trim().is_empty()
-        || meta.title.trim().eq_ignore_ascii_case("Untitled Project");
-    if title_is_blank_or_placeholder {
+    if is_blank_title(&meta.title) {
         if let Some(t) = data
             .get("title")
             .and_then(|v| v.as_str())

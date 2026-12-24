@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { explainError } from '@/lib/errors'
 import { fmtDurationShort } from '@/lib/format'
 import { logAction, logError } from '@/lib/logger'
 import { useLyricsDrafts } from '@/lib/lyricsDrafts'
@@ -127,7 +128,7 @@ function PasteTab({ adding, onAdd }: TabProps) {
         rows={12}
         spellCheck={false}
         placeholder={'One line of lyrics per row\nCity lights flicker through the midnight rain'}
-        className="min-h-44 w-full resize-y rounded-md border border-border bg-input px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+        className="min-h-44 w-full resize-y rounded-md border border-border bg-input px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/90 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
       />
       <Button
         className="self-end"
@@ -219,6 +220,8 @@ function SearchTab({ adding, onAdd }: TabProps) {
       return
     }
     setError(null)
+    // Old results do not belong to the new search.
+    setResults(null)
     setSearching(true)
     try {
       const tracks = await tauriApi.searchLrclib({
@@ -228,7 +231,7 @@ function SearchTab({ adding, onAdd }: TabProps) {
       setResults(tracks.filter((t) => t.syncedLyrics?.trim() || t.plainLyrics?.trim()))
     } catch (err) {
       logError('addLyrics', 'search:error', err)
-      setError(`Search failed: ${err instanceof Error ? err.message : String(err)}`)
+      setError(explainError(err, 'search'))
     } finally {
       setSearching(false)
     }
@@ -276,7 +279,7 @@ function SearchTab({ adding, onAdd }: TabProps) {
                     </div>
                   </div>
                   {track.duration ? (
-                    <span className="font-timecode text-[10px] text-muted-foreground">
+                    <span className="font-timecode text-[11px] text-muted-foreground">
                       {fmtDurationShort(track.duration * 1000)}
                     </span>
                   ) : null}

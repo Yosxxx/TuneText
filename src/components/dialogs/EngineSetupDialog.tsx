@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { findRunningSetup, getAiStatus } from '@/lib/aiStatus'
+import { explainError } from '@/lib/errors'
 import { logError } from '@/lib/logger'
 import { trackJob } from '@/lib/syncController'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
@@ -47,7 +48,7 @@ export function EngineSetupDialog({ open: openProp, onOpenChange }: EngineSetupD
       trackJob(await tauriApi.setupManagedEngine())
     } catch (err) {
       logError('engine', 'setup:error', err)
-      toast.error(`Could not start the setup: ${String(err)}`)
+      toast.error(explainError(err, 'setup'))
     } finally {
       setStarting(false)
     }

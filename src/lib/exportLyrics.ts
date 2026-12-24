@@ -1,8 +1,10 @@
 import { save as saveDialog } from '@tauri-apps/plugin-dialog'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { toast } from 'sonner'
 import { toBracketedLyrics } from '@/lib/backgroundVocals'
 import { interpolateRemainingParkedWords } from '@/lib/editOps'
 import { findMissingTimes } from '@/lib/exportCheck'
+import { explainError } from '@/lib/errors'
 import { logAction, logError } from '@/lib/logger'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
@@ -12,10 +14,10 @@ import type { ExportFormat, LyricsDoc } from '@/types/lyrics'
 import type { Project } from '@/types/project'
 
 export const EXPORT_ITEMS: ReadonlyArray<{ format: ExportFormat; label: string; hint: string }> = [
-  { format: 'yaml', label: 'TuneText (.yaml)', hint: 'All times, background vocals marked' },
-  { format: 'lrclib', label: 'LRCLIB (.yaml)', hint: 'All times, background vocals in brackets' },
-  { format: 'md', label: 'Readable lyrics (.md)', hint: 'Each line with its start and end' },
-  { format: 'txt', label: 'Words only (.txt)', hint: 'No times' },
+  { format: 'yaml', label: 'TuneText (.yaml)', hint: 'The usual choice: every line and word with its times' },
+  { format: 'lrclib', label: 'LRCLIB (.yaml)', hint: 'To share on LRCLIB: background vocals in brackets' },
+  { format: 'md', label: 'Readable lyrics (.md)', hint: 'To read or print: each line with its start and end' },
+  { format: 'txt', label: 'Words only (.txt)', hint: 'Just the text, without times' },
 ]
 
 /** Export the lyrics on screen. Asks first when some times would be missing or made up. */
@@ -86,9 +88,20 @@ export async function writeExport(format: ExportFormat): Promise<void> {
       savePath,
     )
     logAction('export', 'done', { projectId: project.id, format })
-    toast.success('Lyrics exported')
+    toast.success(`Saved as ${savePath.split(/[\\\\/]/).pop()}`, {
+      duration: 10_000,
+      action: {
+        label: 'Show in folder',
+        onClick: () => {
+          revealItemInDir(savePath).catch((err: unknown) => {
+            logError('export', 'reveal', err)
+            toast.error('The folder could not be opened.')
+          })
+        },
+      },
+    })
   } catch (err) {
     logError('export', 'failed', err, { projectId: project.id, format })
-    toast.error(`Export failed: ${String(err)}`)
+    toast.error(`Could not export: ${explainError(err, 'file')}`)
   }
 }

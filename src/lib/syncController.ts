@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import { findRunningSetup, getAiStatus } from '@/lib/aiStatus'
 import { maxHeightFor, modelForQuality } from '@/lib/format'
+import { explainError } from '@/lib/errors'
 import { logAction, logError } from '@/lib/logger'
 import { usePendingLinks } from '@/lib/pendingLinks'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
@@ -52,7 +53,7 @@ export function reportAiError(prefix: string, err: unknown): void {
     useUiStore.getState().setEngineSetupOpen(true)
     return
   }
-  toast.error(`${prefix}: ${message}`)
+  toast.error(`${prefix}: ${explainError(message, 'ai')}`)
 }
 
 /** Track a job the backend just returned, unless a newer update already arrived. */

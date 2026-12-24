@@ -45,6 +45,8 @@ export interface ProjectSummary {
   created: number
   has_media: boolean
   media_kind?: MediaKind | null
+  /** The song is in the project folder, so deleting the project deletes it too. */
+  media_copied?: boolean
   media_missing: boolean
   has_lyrics: boolean
   synced: boolean

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { EngineStatus, JobInfo } from '@/types/jobs'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
+import { explainError, type ErrorContext } from '@/lib/errors'
 import { logAction, logError } from '@/lib/logger'
 
 export interface JobsStoreState {
@@ -13,6 +14,14 @@ export interface JobsStoreState {
   removeJob: (jobId: string) => void
   cancelJob: (jobId: string) => Promise<void>
   setEngineStatus: (status: EngineStatus) => void
+}
+
+const JOB_CONTEXT: Record<string, ErrorContext> = { setup: 'setup', download: 'download' }
+
+/** The log keeps the original error, everything on screen gets a plain sentence. */
+function withPlainError(job: JobInfo): JobInfo {
+  if (!job.error) return job
+  return { ...job, error: explainError(job.error, JOB_CONTEXT[job.kind] ?? 'ai') }
 }
 
 function logJobTransition(prev: JobInfo | undefined, next: JobInfo): void {
@@ -143,7 +152,7 @@ export const useJobsStore = create<JobsStoreState>((set, get) => ({
       for (const job of list) {
         if (!job?.id) continue
         logJobTransition(prevJobs[job.id], job)
-        next[job.id] = job
+        next[job.id] = withPlainError(job)
       }
       set({ jobs: next })
     } catch (err) {
@@ -158,7 +167,7 @@ export const useJobsStore = create<JobsStoreState>((set, get) => ({
     set((s) => ({
       jobs: {
         ...s.jobs,
-        [job.id]: job,
+        [job.id]: withPlainError(job),
       },
     }))
   },

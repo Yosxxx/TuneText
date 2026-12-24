@@ -92,6 +92,9 @@ pub struct ProjectSummary {
     pub created: u64,
     pub has_media: bool,
     pub media_kind: Option<MediaKind>,
+    /// The song is in the project folder, so deleting the project deletes it too.
+    #[serde(default)]
+    pub media_copied: bool,
     pub media_missing: bool,
     pub has_lyrics: bool,
     pub synced: bool,
@@ -722,6 +725,7 @@ impl WorkspaceStore {
             let has_lyrics = path.join(LYRICS_FILENAME).is_file();
             let has_media = proj.media.is_some();
             let media_kind = proj.media.as_ref().map(|m| m.kind);
+            let media_copied = proj.media.as_ref().is_some_and(|m| m.mode == MediaMode::Copied);
             let media_missing = proj
                 .media
                 .as_ref()
@@ -752,6 +756,7 @@ impl WorkspaceStore {
                 created: proj.created,
                 has_media,
                 media_kind,
+                media_copied,
                 media_missing,
                 has_lyrics,
                 synced: proj.synced,
@@ -807,7 +812,7 @@ impl WorkspaceStore {
         media_server_port: u16,
     ) -> Result<ProjectBundle, String> {
         let name = if params.name.trim().is_empty() {
-            "Untitled Project".to_string()
+            UNTITLED.to_string()
         } else {
             params.name.trim().to_string()
         };
@@ -877,7 +882,11 @@ impl WorkspaceStore {
         if trimmed.is_empty() {
             return Err("Project name cannot be empty".to_string());
         }
-        self.update_project(pid, |proj| proj.name = trimmed.to_string())
+        // The title is what the app shows, so both change together.
+        self.update_project(pid, |proj| {
+            proj.name = trimmed.to_string();
+            proj.meta.title = trimmed.to_string();
+        })
     }
 
     /// Delete a project. The folder is renamed first, which works for all of it or for none, so
@@ -1023,8 +1032,14 @@ impl WorkspaceStore {
         });
 
         // Fill blank metadata fields from extracted tags
-        if proj.meta.title.trim().is_empty() {
-            if let Some(t) = extracted.title {
+        if is_blank_title(&proj.meta.title) {
+            let file_name = source_path.file_stem().map(|s| s.to_string_lossy().to_string());
+            // A downloaded song gets its title from the site, its file name says nothing.
+            let from_name = (mode == MediaMode::Linked).then_some(file_name).flatten();
+            if let Some(t) = extracted.title.or(from_name) {
+                if is_blank_title(&proj.name) {
+                    proj.name = t.clone();
+                }
                 proj.meta.title = t;
             }
         }
@@ -1046,6 +1061,14 @@ impl WorkspaceStore {
     pub fn relink_media(&self, pid: &str, new_path: &Path) -> Result<Project, String> {
         self.attach_media(pid, new_path, MediaMode::Linked)
     }
+}
+
+const UNTITLED: &str = "Untitled Project";
+
+/// The user never gave it a title.
+pub fn is_blank_title(title: &str) -> bool {
+    let title = title.trim();
+    title.is_empty() || title.eq_ignore_ascii_case(UNTITLED)
 }
 
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
@@ -1399,6 +1422,24 @@ mod tests {
             assert!(store.create_project(params, 0).is_err());
             assert_eq!(std::fs::read_dir(ws.path()).unwrap().count(), 0);
         }
+    }
+
+    #[test]
+    fn an_untitled_project_takes_the_name_of_its_song() {
+        let ws = tempdir().unwrap();
+        let songs = tempdir().unwrap();
+        let song = songs.path().join("Midnight Harbor.wav");
+        write_test_wav(&song, 1);
+        let store = WorkspaceStore::new(ws.path()).unwrap();
+        let pid = new_project(&store, "");
+        let project = store.relink_media(&pid, &song).unwrap();
+        assert_eq!((project.name.as_str(), project.meta.title.as_str()), ("Midnight Harbor", "Midnight Harbor"));
+
+        // A title the user chose stays, and renaming changes what the app shows.
+        let renamed = store.rename_project(&pid, " My song ").unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.meta.title.as_str()), ("My song", "My song"));
+        assert_eq!(store.relink_media(&pid, &song).unwrap().meta.title, "My song");
+        assert!(!store.list_projects(0).unwrap()[0].media_copied);
     }
 
     #[test]

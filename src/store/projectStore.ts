@@ -12,6 +12,7 @@ import type {
   SaveReason,
   SongMeta,
 } from '@/types/project'
+import { explainError } from '@/lib/errors'
 import { isTimed } from '@/lib/steps'
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { logAction, logError } from '@/lib/logger'
@@ -52,6 +53,7 @@ export interface ProjectStoreState {
     mediaMode?: MediaMode | null
   }) => Promise<ProjectBundle | null>
   deleteProject: (projectId: string) => Promise<void>
+  renameProject: (projectId: string, name: string) => Promise<void>
   /** Resolves to false when there are still changes that could not be saved. */
   saveActiveProject: (reason?: SaveReason) => Promise<boolean>
   loadSaveHistory: () => Promise<void>
@@ -347,13 +349,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     } catch (err) {
       logError('project', 'saveActiveProject:error', err, { projectId: activeProject.id, reason })
       if (get().activeProject?.id !== activeProject.id) return false
-      set({ saveLabel: 'Not saved', saveError: String(err) })
+      set({ saveLabel: 'Not saved', saveError: explainError(err, 'file') })
       // Leaving the project shows a window about it instead.
       if (reason !== 'switch' && reason !== 'exit') {
         toast.error(
           reason === 'autosave'
             ? 'Your last changes could not be saved. TuneText keeps trying.'
-            : `Could not save: ${String(err)}`,
+            : `Could not save: ${explainError(err, 'file')}`,
           { id: SAVE_TOAST },
         )
       }
@@ -464,7 +466,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       } catch (err) {
         logError('project', 'refreshProjects:error', err)
         set({ projectsLoading: false })
-        toast.error(`Could not load projects: ${String(err)}`)
+        toast.error(`Could not load projects: ${explainError(err, 'file')}`)
       }
     },
 
@@ -483,7 +485,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         logAction('project', 'openProject:ok', { projectId: bundle.project.id, name: bundle.project.name })
       } catch (err) {
         logError('project', 'openProject:error', err, { projectId })
-        toast.error(`Could not open project: ${String(err)}`)
+        toast.error(`Could not open project: ${explainError(err, 'file')}`)
       }
     },
 
@@ -560,7 +562,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return bundle
       } catch (err) {
         logError('project', 'createProject:error', err, { name: params.name })
-        toast.error(`Could not create project: ${String(err)}`)
+        toast.error(`Could not create project: ${explainError(err, 'file')}`)
         return null
       }
     },
@@ -596,8 +598,20 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         void get().refreshProjects()
       } catch (err) {
         logError('project', 'deleteProject:error', err, { projectId })
-        toast.error(`Could not delete project: ${String(err)}`)
+        toast.error(`Could not delete project: ${explainError(err, 'file')}`)
       }
+    },
+
+    renameProject: async (projectId, name) => {
+      if (!name.trim() || !isTauriRuntime()) return
+      logAction('project', 'renameProject', { projectId })
+      try {
+        await tauriApi.renameProject(projectId, name)
+      } catch (err) {
+        logError('project', 'renameProject:error', err, { projectId })
+        toast.error(`Could not rename the project: ${explainError(err, 'file')}`)
+      }
+      await get().refreshProjects()
     },
 
     saveActiveProject: async (reason = 'manual') => {
@@ -628,7 +642,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         set({ saveHistory })
       } catch (err) {
         logError('project', 'loadSaveHistory:error', err, { projectId: activeProject.id })
-        toast.error(`Could not load save history: ${String(err)}`)
+        toast.error(`Could not load save history: ${explainError(err, 'file')}`)
       }
     },
 
@@ -654,7 +668,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return true
       } catch (err) {
         logError('project', 'restoreSaveSnapshot:error', err, { projectId: activeProject.id, hash })
-        toast.error(`Could not restore that version: ${String(err)}`)
+        toast.error(`Could not restore that version: ${explainError(err, 'file')}`)
         return false
       }
     },
@@ -690,7 +704,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         toast.success('Song file updated')
       } catch (err) {
         logError('project', 'relinkMedia:error', err, { projectId: activeProject.id, newPath })
-        toast.error(`Could not use that file: ${String(err)}`)
+        toast.error(`Could not use that file: ${explainError(err, 'file')}`)
       }
     },
 
@@ -767,7 +781,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return true
       } catch (err) {
         logError('project', 'importLyricsText:error', err, { projectId: activeProject.id, kind })
-        toast.error(`Could not add lyrics: ${String(err)}`)
+        toast.error(`Could not add lyrics: ${explainError(err, 'file')}`)
         return false
       }
     },
@@ -802,7 +816,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return true
       } catch (err) {
         logError('project', 'applyJobResult:error', err, { projectId: activeProject.id, kind })
-        toast.error(`Could not load the result: ${String(err)}`)
+        toast.error(`Could not load the result: ${explainError(err, 'file')}`)
         return false
       }
     },
