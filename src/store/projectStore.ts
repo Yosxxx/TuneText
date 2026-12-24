@@ -3,7 +3,6 @@ import { create } from 'zustand'
 import { toast } from 'sonner'
 import type { ImportLyricsKind, Line, LyricsDoc } from '@/types/lyrics'
 import type {
-  AutosaveMode,
   MediaMode,
   Project,
   ProjectBundle,
@@ -15,12 +14,14 @@ import type {
 import { isTauriRuntime, mediaUrl, tauriApi } from '@/lib/tauri'
 import { logAction, logError } from '@/lib/logger'
 import { soundEngine } from '@/engine/audio/soundEngine'
+import { useLyricsDrafts } from '@/lib/lyricsDrafts'
+import { usePendingLinks } from '@/lib/pendingLinks'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore } from '@/store/playbackStore'
 import { useJobsStore } from '@/store/jobsStore'
 import { useUiStore } from '@/store/uiStore'
 
-export type SaveLabel = 'Saved' | 'Unsaved' | 'Saving…' | 'Save Error'
+export type SaveLabel = 'Saved' | 'Unsaved' | 'Saving…' | 'Not saved'
 
 export interface ProjectStoreState {
   projects: ProjectSummary[]
@@ -33,8 +34,9 @@ export interface ProjectStoreState {
   mediaVersion: number
   reloadMedia: () => void
   saveLabel: SaveLabel
+  /** Why the last save failed, or null when it worked. */
+  saveError: string | null
   lastSavedAt: number | null
-  autosaveMode: AutosaveMode
   saveHistory: SaveHistoryEntry[]
 
   initApp: () => Promise<void>
@@ -48,9 +50,11 @@ export interface ProjectStoreState {
     mediaMode?: MediaMode | null
   }) => Promise<ProjectBundle | null>
   deleteProject: (projectId: string) => Promise<void>
-  saveActiveProject: (reason?: SaveReason) => Promise<void>
+  /** Resolves to false when there are still changes that could not be saved. */
+  saveActiveProject: (reason?: SaveReason) => Promise<boolean>
   loadSaveHistory: () => Promise<void>
-  restoreSaveSnapshot: (hash: string) => Promise<void>
+  /** Resolves to true once the older version is in the editor. */
+  restoreSaveSnapshot: (hash: string) => Promise<boolean>
   relinkMedia: (newPath: string) => Promise<void>
   /** Resolves to true once the lyrics are in the editor. */
   importLyricsText: (kind: ImportLyricsKind, text: string) => Promise<boolean>
@@ -59,7 +63,6 @@ export interface ProjectStoreState {
   updateMeta: (patch: Partial<SongMeta>) => void
   /** Remember that every word was timed by hand. */
   markTimed: () => void
-  setAutosaveMode: (mode: AutosaveMode) => void
 }
 
 function createBrowserPreviewBundle(): ProjectBundle {
@@ -224,6 +227,31 @@ function loadBundleAudio(bundle: ProjectBundle, port: number): void {
   }
 }
 
+/** Tell the user what was damaged and what was done about it. */
+function reportRepairs({ recovered = [] }: ProjectBundle): void {
+  const options = { duration: 20_000 }
+  if (recovered.includes('lyrics')) {
+    toast.warning(
+      'The lyrics file was damaged, so your last good version was opened. See File > Save history for others.',
+      options,
+    )
+  }
+  if (recovered.includes('lyrics-lost')) {
+    toast.error(
+      'The lyrics file is damaged and there is no earlier version. Please add the lyrics again.',
+      options,
+    )
+  }
+  if (recovered.includes('details')) {
+    toast.warning(
+      'The song details were damaged and have been restored. Check the title and the song file.',
+      options,
+    )
+  }
+}
+
+const SAVE_TOAST = 'save-failed'
+
 export const useProjectStore = create<ProjectStoreState>((set, get) => {
   const applyBundleToStores = (bundle: ProjectBundle, resetHistory = true) => {
     const port = bundle.media_server_port || get().mediaServerPort
@@ -244,6 +272,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       hasVocals: bundle.has_vocals,
       mediaServerPort: port,
       saveLabel: 'Saved',
+      saveError: null,
       lastSavedAt: bundle.project.modified || null,
       saveHistory: [],
     })
@@ -263,8 +292,97 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       activeBundle: bundle,
       hasVocals: bundle.has_vocals,
       saveLabel: 'Saved',
+      saveError: null,
       lastSavedAt: bundle.project.modified || Date.now(),
     })
+  }
+
+  let saving: Promise<boolean> | null = null
+
+  const saveNow = async (reason: SaveReason): Promise<boolean> => {
+    const { activeProject, activeBundle } = get()
+    if (!activeProject || !activeBundle) return true
+
+    // A running sync writes the lyrics itself; saving now could overwrite its result.
+    if (useEditorStore.getState().locked && reason !== 'before-action') {
+      if (reason === 'manual') toast.info('Your lyrics are saved when AI is done.')
+      return !useEditorStore.getState().dirty
+    }
+
+    logAction('project', 'saveActiveProject', { projectId: activeProject.id, reason })
+    // Words without a time are saved as they are. Only an export may fill in their times.
+    // A drag that is still going on is not part of the lyrics yet.
+    const finishedDoc = () => {
+      const { doc, activeTransaction } = useEditorStore.getState()
+      return activeTransaction?.baselineDoc ?? doc
+    }
+    const savedDoc = finishedDoc()
+
+    if (!isTauriRuntime()) {
+      useEditorStore.getState().markClean()
+      set((s) => ({
+        saveLabel: 'Saved',
+        lastSavedAt: Date.now(),
+        activeBundle: s.activeBundle ? { ...s.activeBundle, doc: savedDoc } : null,
+      }))
+      logAction('project', 'saveActiveProject:ok', { projectId: activeProject.id, reason, preview: true })
+      if (reason === 'manual') {
+        toast.success('Saved project')
+      }
+      return true
+    }
+
+    set({ saveLabel: 'Saving…' })
+    let modified: number
+    try {
+      const saved = await tauriApi.saveProject({
+        projectId: activeProject.id,
+        doc: savedDoc,
+        meta: activeProject.meta,
+        synced: activeProject.synced,
+        reason,
+      })
+      modified = saved.modified
+    } catch (err) {
+      logError('project', 'saveActiveProject:error', err, { projectId: activeProject.id, reason })
+      if (get().activeProject?.id !== activeProject.id) return false
+      set({ saveLabel: 'Not saved', saveError: String(err) })
+      // Leaving the project shows a window about it instead.
+      if (reason !== 'switch' && reason !== 'exit') {
+        toast.error(
+          reason === 'autosave'
+            ? 'Your last changes could not be saved. TuneText keeps trying.'
+            : `Could not save: ${String(err)}`,
+          { id: SAVE_TOAST },
+        )
+      }
+      return false
+    }
+
+    logAction('project', 'saveActiveProject:ok', { projectId: activeProject.id, reason })
+    const { activeProject: local, saveError } = get()
+    if (local?.id !== activeProject.id) return true
+
+    const isUnchanged =
+      finishedDoc() === savedDoc &&
+      local.meta === activeProject.meta &&
+      local.synced === activeProject.synced
+    if (isUnchanged) useEditorStore.getState().markClean()
+
+    // Only the date is new. Everything else on screen may have changed since the save began.
+    const project: Project = { ...local, modified }
+    set((s) => ({
+      saveLabel: isUnchanged ? 'Saved' : 'Unsaved',
+      saveError: null,
+      lastSavedAt: Date.now(),
+      activeProject: project,
+      activeBundle: s.activeBundle
+        ? { ...s.activeBundle, project, doc: useEditorStore.getState().doc }
+        : null,
+    }))
+    if (saveError) toast.dismiss(SAVE_TOAST)
+    if (reason === 'manual') toast.success('Project saved')
+    return true
   }
 
   return {
@@ -278,7 +396,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     reloadMedia: () => set((s) => ({ mediaVersion: s.mediaVersion + 1 })),
     saveLabel: 'Saved',
     lastSavedAt: null,
-    autosaveMode: 'change',
+    saveError: null,
     saveHistory: [],
 
     initApp: async () => {
@@ -309,7 +427,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           tauriApi.getSettings().catch(() => null),
         ])
 
-        useJobsStore.getState().setEngineStatus(engineStatus)
         if (settings) {
           usePlaybackStore.getState().setAudioDelayMs(settings.latency_ms ?? 0)
         }
@@ -318,8 +435,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           projects,
           projectsLoading: false,
           mediaServerPort: port,
-          autosaveMode: settings?.autosave_mode ?? 'change',
         })
+        // After the project list: cut-off downloads start again now and need to know what is there.
+        useJobsStore.getState().setEngineStatus(engineStatus)
         logAction('project', 'initApp:ready', { projectCount: projects.length, port })
       } catch (err) {
         logError('project', 'initApp:error', err)
@@ -356,6 +474,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       try {
         const bundle = await tauriApi.getProject(projectId)
         applyBundleToStores(bundle, true)
+        reportRepairs(bundle)
         logAction('project', 'openProject:ok', { projectId: bundle.project.id, name: bundle.project.name })
       } catch (err) {
         logError('project', 'openProject:error', err, { projectId })
@@ -377,10 +496,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         activeBundle: null,
         hasVocals: false,
         saveLabel: 'Saved',
+        saveError: null,
         saveHistory: [],
       })
 
       useUiStore.getState().setView('home')
+      if (isTauriRuntime()) void get().refreshProjects()
     },
 
     createProject: async (params) => {
@@ -455,6 +576,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
       try {
         await tauriApi.deleteProject(projectId)
+        usePendingLinks.getState().forget(projectId)
+        useLyricsDrafts.getState().setDraft(projectId, null)
         const wasActive = get().activeProject?.id === projectId
         if (wasActive) {
           get().closeProject()
@@ -464,6 +587,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         }))
         logAction('project', 'deleteProject:ok', { projectId })
         toast.success('Project deleted')
+        // A list that was requested before the delete could still bring the project back.
+        void get().refreshProjects()
       } catch (err) {
         logError('project', 'deleteProject:error', err, { projectId })
         toast.error(`Could not delete project: ${String(err)}`)
@@ -471,72 +596,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     },
 
     saveActiveProject: async (reason = 'manual') => {
-      const { activeProject, activeBundle } = get()
-      if (!activeProject || !activeBundle) return
-
-      // A running sync writes the lyrics itself; saving now could overwrite its result.
-      if (useEditorStore.getState().locked && reason !== 'before-action') {
-        if (reason === 'manual') toast.info('Your lyrics are saved when AI is done.')
-        return
+      // One save at a time, so an older one can never land on top of a newer one.
+      let waited = false
+      while (saving) {
+        waited = true
+        await saving
       }
-
-      logAction('project', 'saveActiveProject', { projectId: activeProject.id, reason })
-      // Words without a time are saved as they are. Only an export may fill in their times.
-      const docToSave = useEditorStore.getState().doc
-
-      if (!isTauriRuntime()) {
-        useEditorStore.getState().markClean()
-        set((s) => ({
-          saveLabel: 'Saved',
-          lastSavedAt: Date.now(),
-          activeBundle: s.activeBundle ? { ...s.activeBundle, doc: docToSave } : null,
-        }))
-        logAction('project', 'saveActiveProject:ok', { projectId: activeProject.id, reason, preview: true })
-        if (reason === 'manual') {
-          toast.success('Saved project')
-        }
-        return
-      }
-
-      const savedDoc = docToSave
-      set({ saveLabel: 'Saving…' })
+      if (waited && !useEditorStore.getState().dirty && reason !== 'manual') return true
+      saving = saveNow(reason)
       try {
-        const updated = await tauriApi.saveProject({
-          projectId: activeProject.id,
-          doc: savedDoc,
-          meta: activeProject.meta,
-          synced: activeProject.synced,
-          reason,
-        })
-        if (get().activeProject?.id !== activeProject.id) {
-          return
-        }
-        const currentEditorState = useEditorStore.getState()
-        const isUnchanged = currentEditorState.doc === savedDoc
-        if (isUnchanged) {
-          currentEditorState.markClean()
-        }
-        set((s) => ({
-          saveLabel: isUnchanged ? 'Saved' : 'Unsaved',
-          lastSavedAt: Date.now(),
-          activeProject: updated,
-          activeBundle: s.activeBundle
-            ? {
-                ...s.activeBundle,
-                project: updated,
-                doc: isUnchanged ? savedDoc : currentEditorState.doc,
-              }
-            : null,
-        }))
-        logAction('project', 'saveActiveProject:ok', { projectId: activeProject.id, reason })
-        if (reason === 'manual') {
-          toast.success('Project saved')
-        }
-        void get().refreshProjects()
-      } catch (err) {
-        logError('project', 'saveActiveProject:error', err, { projectId: activeProject.id, reason })
-        set({ saveLabel: 'Save Error' })
-        toast.error(`Save failed: ${String(err)}`)
+        return await saving
+      } finally {
+        saving = null
       }
     },
 
@@ -558,20 +629,28 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
 
     restoreSaveSnapshot: async (hash) => {
       const { activeProject } = get()
-      if (!activeProject || !isTauriRuntime()) return
+      if (!activeProject || !isTauriRuntime()) return false
       if (useEditorStore.getState().locked) {
         toast.info('Wait until AI is done, or cancel it, before restoring.')
-        return
+        return false
       }
       logAction('project', 'restoreSaveSnapshot', { projectId: activeProject.id, hash })
       try {
+        // What is on screen becomes a version too, so nothing is lost by going back.
+        if (useEditorStore.getState().dirty) {
+          await get().saveActiveProject('before-action')
+          if (useEditorStore.getState().dirty) return false
+        }
         const bundle = await tauriApi.restoreSaveSnapshot(activeProject.id, hash)
-        applyBundleToStores(bundle, true)
+        if (get().activeProject?.id !== activeProject.id) return false
+        adoptLyrics(bundle, 'Restore older version')
         logAction('project', 'restoreSaveSnapshot:ok', { projectId: activeProject.id, hash })
-        toast.success('Older version restored')
+        toast.success('Older version restored. Undo brings back what you had.')
+        return true
       } catch (err) {
         logError('project', 'restoreSaveSnapshot:error', err, { projectId: activeProject.id, hash })
         toast.error(`Could not restore that version: ${String(err)}`)
+        return false
       }
     },
 
@@ -774,19 +853,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         saveLabel: 'Unsaved',
       }))
       useEditorStore.setState({ dirty: true })
-    },
-
-    setAutosaveMode: (autosaveMode) => {
-      logAction('project', 'setAutosaveMode', { autosaveMode })
-      set({ autosaveMode })
-      if (isTauriRuntime()) {
-        void tauriApi
-          .getSettings()
-          .then((settings) => tauriApi.saveSettings({ ...settings, autosave_mode: autosaveMode }))
-          .catch((err) => {
-            logError('project', 'setAutosaveMode:error', err, { autosaveMode })
-          })
-      }
     },
   }
 })

@@ -54,6 +54,9 @@ export interface HoldTPreview {
   startMs: number
 }
 
+/** Where the user wants to go from the open project. */
+export type LeaveTarget = 'home' | 'new-project' | 'exit'
+
 export type AddLyricsTab = 'search' | 'paste' | 'file'
 
 export interface PanelFocusRequest {
@@ -88,6 +91,8 @@ export interface UiStoreState {
   /** Export waiting for the user to decide what to do about words without a time. */
   pendingExport: ExportFormat | null
   engineSetupOpen: boolean
+  /** Set while the user wants to leave but the last changes could not be saved. */
+  leaveBlocked: LeaveTarget | null
   /** Project being timed by hand, while the instructions are on screen. */
   handTimingId: string | null
   /** Project whose lyrics sync by themselves once the song, the words and AI are ready. */
@@ -117,6 +122,7 @@ export interface UiStoreState {
   setResyncOpen: (open: boolean) => void
   setPendingExport: (format: ExportFormat | null) => void
   setEngineSetupOpen: (open: boolean) => void
+  setLeaveBlocked: (target: LeaveTarget | null) => void
   setHandTimingId: (projectId: string | null) => void
   setSyncWhenReadyId: (projectId: string | null) => void
   openContextMenu: (menu: StudioContextMenuState) => void
@@ -158,6 +164,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   resyncRange: null,
   pendingExport: null,
   engineSetupOpen: false,
+  leaveBlocked: null,
   handTimingId: null,
   syncWhenReadyId: null,
   contextMenu: null,
@@ -281,6 +288,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'setPendingExport', { format: pendingExport })
     set({ pendingExport })
   },
+  setLeaveBlocked: (leaveBlocked) => set({ leaveBlocked }),
   setHandTimingId: (handTimingId) => set({ handTimingId }),
   setSyncWhenReadyId: (syncWhenReadyId) => set({ syncWhenReadyId }),
   setEngineSetupOpen: (engineSetupOpen) => {

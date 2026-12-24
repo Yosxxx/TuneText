@@ -43,6 +43,7 @@ export function isModalDialogOpen(): boolean {
     ui.resyncOpen ||
     ui.engineSetupOpen ||
     ui.pendingExport !== null ||
+    ui.leaveBlocked !== null ||
     (typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"]')))
   )
 }
@@ -81,7 +82,7 @@ export function installStudioShortcuts(): () => void {
       const editor = useEditorStore.getState()
       if (editor.activeTransaction) {
         e.preventDefault()
-        e.stopPropagation()
+        // Not stopped here: the timeline also has to let go of what it is dragging.
         editor.cancelTransaction()
         return
       }

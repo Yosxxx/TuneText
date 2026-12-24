@@ -1,5 +1,4 @@
 import { useEffect } from 'react'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Toaster } from 'sonner'
 import { AddLyricsDialog } from '@/components/dialogs/AddLyricsDialog'
 import { AudioDelayDialog } from '@/components/dialogs/AudioDelayDialog'
@@ -9,6 +8,7 @@ import { RelinkMediaDialog } from '@/components/dialogs/RelinkMediaDialog'
 import { ResyncDialog } from '@/components/dialogs/ResyncDialog'
 import { SaveHistoryDialog } from '@/components/dialogs/SaveHistoryDialog'
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog'
+import { UnsavedChangesDialog } from '@/components/dialogs/UnsavedChangesDialog'
 import { HomeScreen } from '@/components/home/HomeScreen'
 import { DownloadProgressWidget } from '@/components/shell/DownloadProgressWidget'
 import { SyncBanner } from '@/components/shell/SyncBanner'
@@ -17,11 +17,12 @@ import { StudioContextMenu } from '@/components/shell/StudioContextMenu'
 import { Titlebar } from '@/components/shell/Titlebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { DockWorkspace } from '@/components/workspace/DockWorkspace'
+import { installAutosave } from '@/lib/autosave'
+import { installCloseGuard, leaveProject } from '@/lib/leaveProject'
 import { installActionLogger } from '@/lib/logger'
 import { installStudioShortcuts, isModalDialogOpen } from '@/lib/shortcuts'
 import { installJobWatcher } from '@/lib/syncController'
 import { isTauriRuntime } from '@/lib/tauri'
-import { useEditorStore } from '@/store/editorStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
 
@@ -29,10 +30,6 @@ export function App() {
   const view = useUiStore((s) => s.view)
   const audioDelayOpen = useUiStore((s) => s.audioDelayOpen)
   const setAudioDelayOpen = useUiStore((s) => s.setAudioDelayOpen)
-
-  const dirty = useEditorStore((s) => s.dirty)
-  const autosaveMode = useProjectStore((s) => s.autosaveMode)
-  const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null)
 
   // Initialize backend listeners, settings, media server port, and project list
   useEffect(() => {
@@ -56,89 +53,27 @@ export function App() {
       if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'n') return
 
       if (isModalDialogOpen()) return
-      const ui = useUiStore.getState()
-
       e.preventDefault()
-      void (async () => {
-        if (ui.view !== 'home') {
-          if (useEditorStore.getState().dirty && useProjectStore.getState().activeProject) {
-            await useProjectStore.getState().saveActiveProject('switch')
-          }
-          useProjectStore.getState().closeProject()
-        }
-        useUiStore.getState().setNewProjectOpen(true)
-      })()
+      void leaveProject('new-project')
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // Autosave scheduler ('change' -> 1200ms debounce; number -> N minutes interval; 'off' -> disabled)
+  // Save changes by themselves
   useEffect(() => {
-    if (!activeProjectId || autosaveMode === 'off') return
-
-    const triggerAutosave = () => {
-      const editor = useEditorStore.getState()
-      const project = useProjectStore.getState()
-      if (!editor.dirty || !project.activeProject || project.saveLabel === 'Saving…') return
-      void project.saveActiveProject('autosave')
-    }
-
-    if (autosaveMode === 'change') {
-      if (!dirty) return
-      const timer = window.setTimeout(triggerAutosave, 1200)
-      return () => window.clearTimeout(timer)
-    }
-
-    if (typeof autosaveMode === 'number' && autosaveMode > 0) {
-      const intervalMs = Math.max(1, autosaveMode) * 60_000
-      const interval = window.setInterval(triggerAutosave, intervalMs)
-      return () => window.clearInterval(interval)
-    }
-  }, [dirty, autosaveMode, activeProjectId])
+    return installAutosave()
+  }, [])
 
   // Apply finished syncs and downloads, and lock the lyrics while a sync runs
   useEffect(() => {
     return installJobWatcher()
   }, [])
 
-  // Re-entrant Tauri close guard: flush dirty project before closing window
+  // Save before the window closes
   useEffect(() => {
     if (!isTauriRuntime()) return
-    const allowCloseRef = { current: false }
-    let unlisten: (() => void) | undefined
-    let disposed = false
-
-    void getCurrentWindow()
-      .onCloseRequested(async (event) => {
-        if (allowCloseRef.current) return
-        const { dirty: isDirty } = useEditorStore.getState()
-        const { activeProject, saveActiveProject } = useProjectStore.getState()
-        if (!isDirty || !activeProject) return
-
-        event.preventDefault()
-        try {
-          await saveActiveProject('exit')
-        } catch {
-          // Ensure window still closes if exit save throws
-        } finally {
-          allowCloseRef.current = true
-          await getCurrentWindow().close()
-        }
-      })
-      .then((fn) => {
-        if (disposed) {
-          fn()
-        } else {
-          unlisten = fn
-        }
-      })
-      .catch(() => {})
-
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
+    return installCloseGuard()
   }, [])
 
   return (
@@ -161,6 +96,7 @@ export function App() {
       <SaveHistoryDialog />
       <RelinkMediaDialog />
       <ShortcutsDialog />
+      <UnsavedChangesDialog />
       <StudioContextMenu />
       <DownloadProgressWidget />
 

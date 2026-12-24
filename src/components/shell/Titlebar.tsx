@@ -44,6 +44,7 @@ import {
 import { AI_STATUS_LABEL, getAiStatus } from '@/lib/aiStatus'
 import { separateBackgroundVocals } from '@/lib/backgroundVocals'
 import { EXPORT_ITEMS, requestExport } from '@/lib/exportLyrics'
+import { leaveProject } from '@/lib/leaveProject'
 import { isTauriRuntime } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { PANEL_META, REQUIRED_PANELS } from '@/lib/workspaceLayout'
@@ -63,7 +64,6 @@ export function Titlebar() {
   const toggleSnap = useUiStore((s) => s.toggleSnap)
   const toggleFollow = useUiStore((s) => s.toggleFollow)
   const toggleKaraokePreview = useUiStore((s) => s.toggleKaraokePreview)
-  const setNewProjectOpen = useUiStore((s) => s.setNewProjectOpen)
   const setAudioDelayOpen = useUiStore((s) => s.setAudioDelayOpen)
   const setSaveHistoryOpen = useUiStore((s) => s.setSaveHistoryOpen)
   const setShortcutsOpen = useUiStore((s) => s.setShortcutsOpen)
@@ -76,7 +76,6 @@ export function Titlebar() {
 
   const activeBundle = useProjectStore((s) => s.activeBundle)
   const saveLabel = useProjectStore((s) => s.saveLabel)
-  const closeProject = useProjectStore((s) => s.closeProject)
   const saveActiveProject = useProjectStore((s) => s.saveActiveProject)
 
   const dirty = useEditorStore((s) => s.dirty)
@@ -125,13 +124,6 @@ export function Titlebar() {
     void getCurrentWindow().close()
   }
 
-  const handleCloseToHome = async () => {
-    if (useEditorStore.getState().dirty && useProjectStore.getState().activeProject) {
-      await saveActiveProject('switch')
-    }
-    closeProject()
-  }
-
   const handleSeparateBackground = () => {
     const editor = useEditorStore.getState()
     const before = editor.doc
@@ -163,7 +155,7 @@ export function Titlebar() {
         <button
           type="button"
           onClick={() => {
-            if (view === 'workspace') void handleCloseToHome()
+            if (view === 'workspace') void leaveProject('home')
           }}
           className="group mr-1 flex items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-accent/50"
           title={view === 'workspace' ? 'Back to your projects' : 'TuneText'}
@@ -181,12 +173,7 @@ export function Titlebar() {
             <DropdownMenuTrigger className={menuTriggerClass}>File</DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="min-w-64 w-max">
               <DropdownMenuItem
-                onClick={() => {
-                  void (async () => {
-                    if (view !== 'home') await handleCloseToHome()
-                    setNewProjectOpen(true)
-                  })()
-                }}
+                onClick={() => void leaveProject('new-project')}
               >
                 <FolderPlus />
                 New project…
@@ -236,7 +223,7 @@ export function Titlebar() {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 disabled={view === 'home'}
-                onClick={() => void handleCloseToHome()}
+                onClick={() => void leaveProject('home')}
               >
                 <Home />
                 Close project

@@ -1,41 +1,32 @@
 import { create } from 'zustand'
+import { readProjectTexts, withProjectText, type ProjectTexts } from '@/lib/projectStorage'
 
-const STORAGE_KEY = 'tunetext.pendingLinks.v1'
-
-function readLinks(): Record<string, string> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
-    if (!parsed || typeof parsed !== 'object') return {}
-    return Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-    )
-  } catch {
-    return {}
-  }
-}
+const WAITING_KEY = 'tunetext.pendingLinks.v1'
+const LAST_TRIED_KEY = 'tunetext.lastLinks.v1'
 
 interface PendingLinksState {
-  /** Song links waiting for the AI setup, by project id. Kept when the app restarts. */
-  links: Record<string, string>
+  /**
+   * Song links that still have to arrive, by project id: they wait for the AI setup or are
+   * downloading now. Kept when the app restarts, so a cut-off download starts again.
+   */
+  links: ProjectTexts
   setLink: (projectId: string, url: string | null) => void
   /** The last link each project tried, so a failed download can be tried again. */
-  lastTried: Record<string, string>
-  setLastTried: (projectId: string, url: string) => void
+  lastTried: ProjectTexts
+  setLastTried: (projectId: string, url: string | null) => void
+  /** The project has its song, or is gone. */
+  forget: (projectId: string) => void
 }
 
 export const usePendingLinks = create<PendingLinksState>((set, get) => ({
-  links: readLinks(),
-  lastTried: {},
+  links: readProjectTexts(WAITING_KEY),
+  setLink: (projectId, url) =>
+    set((s) => ({ links: withProjectText(WAITING_KEY, s.links, projectId, url) })),
+  lastTried: readProjectTexts(LAST_TRIED_KEY),
   setLastTried: (projectId, url) =>
-    set((s) => ({ lastTried: { ...s.lastTried, [projectId]: url } })),
-  setLink: (projectId, url) => {
-    const { [projectId]: _old, ...links } = get().links
-    if (url) links[projectId] = url
-    set({ links })
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(links))
-    } catch {
-      // Without storage the link still waits until the app closes.
-    }
+    set((s) => ({ lastTried: withProjectText(LAST_TRIED_KEY, s.lastTried, projectId, url) })),
+  forget: (projectId) => {
+    if (get().links[projectId]) get().setLink(projectId, null)
+    if (get().lastTried[projectId]) get().setLastTried(projectId, null)
   },
 }))

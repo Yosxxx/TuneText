@@ -57,6 +57,7 @@ interface BundledUiHarness {
   StepsPanel: ReactTypes.ComponentType<Record<string, unknown>>
   EngineSetupDialog: ReactTypes.ComponentType<Record<string, unknown>>
   AddLyricsBody: ReactTypes.ComponentType<Record<string, unknown>>
+  useLyricsDrafts: { getState: () => { setDraft: (projectId: string, text: string | null) => void } }
   SyncBanner: ReactTypes.ComponentType<Record<string, unknown>>
   ProgramPanel: ReactTypes.ComponentType<Record<string, unknown>>
   useProjectStore: {
@@ -202,6 +203,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
       import { StepsPanel } from '@/components/workspace/panels/StepsPanel'
       import { EngineSetupDialog } from '@/components/dialogs/EngineSetupDialog'
       import { AddLyricsBody } from '@/components/dialogs/AddLyricsDialog'
+      import { useLyricsDrafts } from '@/lib/lyricsDrafts'
       import { SyncBanner } from '@/components/shell/SyncBanner'
       import { ProgramPanel } from '@/components/workspace/panels/ProgramPanel'
       import { useProjectStore } from '@/store/projectStore'
@@ -229,6 +231,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
         StepsPanel,
         EngineSetupDialog,
         AddLyricsBody,
+        useLyricsDrafts,
         SyncBanner,
         ProgramPanel,
         useProjectStore,
@@ -710,6 +713,12 @@ describe('UI component interaction and regression checks (real React SSR via esb
     assert.match(html, />Find online</)
     assert.match(html, /<textarea/)
     assert.match(html, /Choose a file/)
+
+    // Typed text belongs to the project, so closing the window or changing tabs keeps it.
+    ui.useProjectStore.setState({ activeProject: makeMockBundle().project })
+    ui.useLyricsDrafts.getState().setDraft(makeMockBundle().project.id, 'typed but not added')
+    const again = renderToStaticMarkup(React.createElement(AddLyricsBody, { onDone: () => {} }))
+    assert.match(again, /typed but not added/)
   })
 
   it('ProgramPanel plays, scrubs and highlights only the word being sung', () => {

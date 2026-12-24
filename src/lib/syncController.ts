@@ -104,7 +104,9 @@ export async function downloadSong(
   try {
     const quality = useUiStore.getState().videoQuality
     trackJob(await tauriApi.downloadMediaUrl(projectId, url, maxHeightFor(quality)))
-    usePendingLinks.getState().setLink(projectId, null)
+    // Kept until the download ends, so closing the app in the middle does not lose the link.
+    const running = findRunningDownload(useJobsStore.getState().jobs, projectId)
+    usePendingLinks.getState().setLink(projectId, running ? url : null)
     logAction('download', 'start', { projectId, quality })
     return true
   } catch (err) {
@@ -113,20 +115,33 @@ export async function downloadSong(
       waitForSetup(projectId, url, offerSetup)
       return true
     }
+    usePendingLinks.getState().setLink(projectId, null)
     reportAiError('Could not start the download', err)
     return false
   }
 }
 
-/** Start the links that were waiting for the AI setup. */
+/** Projects whose link still has to be downloaded and is not being downloaded now. */
+function projectsWithWaitingLink(): string[] {
+  const { jobs } = useJobsStore.getState()
+  return Object.keys(usePendingLinks.getState().links).filter((id) => !findRunningDownload(jobs, id))
+}
+
+/** Start the links that waited for the AI setup, or were cut off when the app closed. */
 async function startWaitingDownloads(): Promise<void> {
   const { engineStatus, jobs } = useJobsStore.getState()
   if (getAiStatus(engineStatus, jobs) === 'setup' || findRunningSetup(jobs)) return
-  const { links, setLink } = usePendingLinks.getState()
-  for (const [projectId, url] of Object.entries(links)) {
+  if (projectsWithWaitingLink().length === 0) return
+  // After a reload a download may still be running that this window does not know about yet.
+  await useJobsStore.getState().refreshJobs()
+  for (const projectId of projectsWithWaitingLink()) {
+    const url = usePendingLinks.getState().links[projectId]
+    if (!url) continue
     // Removed first, so the same link can never start twice.
-    setLink(projectId, null)
-    await downloadSong(projectId, url)
+    usePendingLinks.getState().setLink(projectId, null)
+    const project = useProjectStore.getState().projects.find((p) => p.id === projectId)
+    if (project?.has_media) usePendingLinks.getState().forget(projectId)
+    else await downloadSong(projectId, url)
   }
 }
 
@@ -252,6 +267,12 @@ async function handleJobEnd(job: JobInfo): Promise<void> {
     return
   }
 
+  if (job.kind === 'download') {
+    // The link stays in the box after a failure, but only the user starts it again.
+    if (job.status === 'done') usePendingLinks.getState().forget(job.project_id)
+    else usePendingLinks.getState().setLink(job.project_id, null)
+  }
+
   const projectStore = useProjectStore.getState()
   if (projectStore.activeProject?.id !== job.project_id) {
     void projectStore.refreshProjects()
@@ -309,10 +330,8 @@ export function installJobWatcher(): () => void {
       useUiStore.getState().setHandTimingId(null)
     }
     const project = state.activeProject
-    // The user chose a file instead, so the waiting link must not replace it.
-    if (project?.media && usePendingLinks.getState().links[project.id]) {
-      usePendingLinks.getState().setLink(project.id, null)
-    }
+    // The project has its song, or the user chose a file instead: a link must not replace it.
+    if (project?.media) usePendingLinks.getState().forget(project.id)
   })
   return () => {
     stopJobs()

@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { fmtDurationShort } from '@/lib/format'
 import { logAction, logError } from '@/lib/logger'
+import { useLyricsDrafts } from '@/lib/lyricsDrafts'
 import { detectLyricsKind } from '@/lib/lyricsKind'
 import { songTitleForSearch } from '@/lib/steps'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
@@ -26,9 +27,11 @@ export function AddLyricsDialog() {
   const open = useUiStore((s) => s.addLyricsOpen)
   const setOpen = useUiStore((s) => s.setAddLyricsOpen)
   const replacing = useEditorStore((s) => (s.doc?.lines.length ?? 0) > 0)
+  const { draft } = useDraft()
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    // With text in the box, a click next to the window is a slip and must not close it.
+    <Dialog open={open} onOpenChange={setOpen} disablePointerDismissal={Boolean(draft.trim())}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -47,17 +50,27 @@ export function AddLyricsDialog() {
   )
 }
 
+/** Text typed into the box. It stays with the project until the lyrics are added. */
+function useDraft() {
+  const projectId = useProjectStore((s) => s.activeProject?.id ?? '')
+  const draft = useLyricsDrafts((s) => s.drafts[projectId] ?? '')
+  const setDraft = useLyricsDrafts((s) => s.setDraft)
+  return { draft, setDraft: (text: string | null) => setDraft(projectId, text) }
+}
+
 export function AddLyricsBody({ onDone }: { onDone: () => void }) {
   const [adding, setAdding] = useState(false)
 
-  const add = async (text: string, fileName?: string) => {
+  const add = async (text: string, fileName?: string): Promise<boolean> => {
     setAdding(true)
     try {
       const kind = detectLyricsKind(text, fileName)
       if (await useProjectStore.getState().importLyricsText(kind, text)) {
         onDone()
         void continueWaitingSync({ ask: true })
+        return true
       }
+      return false
     } finally {
       setAdding(false)
     }
@@ -85,7 +98,8 @@ export function AddLyricsBody({ onDone }: { onDone: () => void }) {
 
 interface TabProps {
   adding: boolean
-  onAdd: (text: string, fileName?: string) => Promise<void>
+  /** Resolves to true once the lyrics are in the project. */
+  onAdd: (text: string, fileName?: string) => Promise<boolean>
 }
 
 function ErrorNote({ children }: { children: React.ReactNode }) {
@@ -101,7 +115,7 @@ function ErrorNote({ children }: { children: React.ReactNode }) {
 }
 
 function PasteTab({ adding, onAdd }: TabProps) {
-  const [text, setText] = useState('')
+  const { draft: text, setDraft: setText } = useDraft()
   return (
     <div className="flex flex-col gap-3">
       <textarea
@@ -116,7 +130,7 @@ function PasteTab({ adding, onAdd }: TabProps) {
       <Button
         className="self-end"
         disabled={adding || !text.trim()}
-        onClick={() => void onAdd(text)}
+        onClick={() => void onAdd(text).then((added) => added && setText(null))}
       >
         {adding && <Loader2 className="animate-spin" />}
         Add lyrics

@@ -57,6 +57,8 @@ export interface ProjectBundle {
   doc: LyricsDoc | null
   has_vocals: boolean
   media_server_port: number
+  /** What had to be repaired while opening the project. */
+  recovered?: Array<'details' | 'lyrics' | 'lyrics-lost'>
 }
 
 export type SaveReason =
@@ -76,13 +78,10 @@ export interface SaveHistoryEntry {
   hash?: string | null
 }
 
-export type AutosaveMode = 'off' | 'change' | number
-
 export interface AppSettings {
   workspace_dir: string
   default_media_mode: MediaMode
   latency_ms: number
-  autosave_mode: AutosaveMode
 }
 
 export interface ExtractedTags {

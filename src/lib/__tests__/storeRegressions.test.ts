@@ -40,7 +40,11 @@ interface StoreBundleHarness {
       hasVocals: boolean
       mediaServerPort: number
       relinkMedia: (newPath: string) => Promise<void>
-      saveActiveProject: (reason?: string) => Promise<void>
+      saveActiveProject: (reason?: string) => Promise<boolean>
+      saveLabel: string
+      restoreSaveSnapshot: (hash: string) => Promise<boolean>
+      deleteProject: (projectId: string) => Promise<void>
+      updateMeta: (patch: Record<string, string>) => void
       importLyricsText: (kind: string, text: string) => Promise<boolean>
     }
     setState: (partial: Record<string, unknown>) => void
@@ -58,6 +62,11 @@ interface StoreBundleHarness {
       setLocked: (locked: boolean) => void
       mutateDoc: (fn: (doc: LyricsDoc) => LyricsDoc, opts?: { label?: string }) => void
       undo: () => void
+      undoStack: unknown[]
+      beginTransaction: (label: string) => void
+      previewTransaction: (fn: (doc: LyricsDoc) => LyricsDoc) => void
+      commitTransaction: () => void
+      cancelTransaction: () => void
     }
   }
   startSync: (range?: readonly [number, number]) => Promise<boolean>
@@ -68,11 +77,15 @@ interface StoreBundleHarness {
     opts?: { offerSetup?: boolean },
   ) => Promise<boolean>
   syncWhenReady: () => Promise<void>
+  installAutosave: () => () => void
+  leaveProject: (target: string) => Promise<void>
+  leaveWithoutSaving: (target: string) => Promise<void>
   usePendingLinks: {
     getState: () => {
       links: Record<string, string>
       lastTried: Record<string, string>
       setLink: (projectId: string, url: string | null) => void
+      setLastTried: (projectId: string, url: string | null) => void
     }
   }
   soundEngine: {
@@ -146,6 +159,8 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       import { useEditorStore } from '@/store/editorStore'
       import { downloadSong, installJobWatcher, startSync, syncWhenReady } from '@/lib/syncController'
       import { usePendingLinks } from '@/lib/pendingLinks'
+      import { installAutosave } from '@/lib/autosave'
+      import { leaveProject, leaveWithoutSaving } from '@/lib/leaveProject'
       import { soundEngine } from '@/engine/audio/soundEngine'
       import { clearAppLogs, getAppLogs } from '@/lib/logger'
 
@@ -159,6 +174,9 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
         downloadSong,
         syncWhenReady,
         usePendingLinks,
+        installAutosave,
+        leaveProject,
+        leaveWithoutSaving,
         soundEngine,
         clearAppLogs,
         getAppLogs,
@@ -518,8 +536,19 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(ran('download_media_url').length, 1, 'starts exactly once')
       assert.equal(ran('download_media_url')[0].args.url, link)
       assert.equal(ran('download_media_url')[0].args.maxHeight, 144)
-      assert.deepEqual(waiting(), {})
+      assert.equal(waiting()[project.id], link, 'kept until the song is there')
+
+      stores.useJobsStore.getState().upsertJob(job('download', 'error'))
+      await settle()
+      assert.deepEqual(waiting(), {}, 'only the user starts a failed download again')
       assert.equal(stores.usePendingLinks.getState().lastTried[project.id], link, 'kept for Try again')
+
+      assert.equal(await stores.downloadSong(project.id, link), true)
+      stores.useJobsStore.setState({ jobs: { 'job-download': job('download', 'running') } })
+      stores.useJobsStore.getState().upsertJob(job('download', 'done'))
+      await settle()
+      assert.deepEqual(waiting(), {})
+      assert.deepEqual(stores.usePendingLinks.getState().lastTried, {})
       stores.useJobsStore.setState({ jobs: {} })
     })
 
@@ -609,6 +638,175 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(ran('save_project').length, savesBefore + 1)
       assert.match(JSON.stringify(ran('save_project').at(-1)!.args), /"role":"bg"/)
       assert.equal(editor().dirty, false)
+    })
+
+    describe('never lose work', () => {
+      const ui = () => stores.useUiStore.getState() as unknown as Record<string, unknown>
+      const store = () => stores.useProjectStore.getState()
+      const type = (text: string) =>
+        editor().mutateDoc((d) => ({ ...d, lines: [{ ...d.lines[0], text }] }), { label: 'Edit' })
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+      const savedTexts = () =>
+        ran('save_project').map(
+          (c) => (c.args.params as { doc: LyricsDoc }).doc.lines[0].text,
+        )
+      const failSaving = () => {
+        responses.save_project = () => {
+          throw new Error('disk full')
+        }
+      }
+
+      beforeEach(() => {
+        stores.useUiStore.setState({ view: 'workspace', leaveBlocked: null, newProjectOpen: false })
+        g.requestAnimationFrame = (fn: () => void) => setTimeout(fn, 0)
+        Object.assign((g.window as Record<string, Record<string, unknown>>).__TAURI_INTERNALS__, {
+          metadata: { currentWindow: { label: 'main' } },
+        })
+      })
+
+      it('keeps the project open when the last changes cannot be saved', async () => {
+        for (const target of ['home', 'new-project', 'exit']) {
+          type(`edited for ${target}`)
+          failSaving()
+          await stores.leaveProject(target)
+          assert.equal(ui().leaveBlocked, target)
+          assert.equal(store().activeProject?.id, project.id)
+          assert.equal(editor().doc?.lines[0].text, `edited for ${target}`)
+          assert.equal(store().saveLabel, 'Not saved')
+        }
+        assert.equal(ui().newProjectOpen, false)
+        assert.equal(ran('plugin:window|close').length, 0)
+
+        responses.save_project = () => project
+        await stores.leaveProject('home')
+        assert.equal(savedTexts().at(-1), 'edited for exit')
+        assert.equal(ui().leaveBlocked, null)
+        assert.equal(store().activeProject, null)
+      })
+
+      it('leaves without saving only when the user says so', async () => {
+        type('edited')
+        failSaving()
+        await stores.leaveProject('new-project')
+        await stores.leaveWithoutSaving('new-project')
+        assert.equal(store().activeProject, null)
+        assert.equal(ui().newProjectOpen, true)
+      })
+
+      it('saves by itself soon after a change, also what is typed while it saves', async () => {
+        const stop = stores.installAutosave()
+        try {
+          responses.save_project = async () => {
+            await wait(100)
+            return project
+          }
+          type('first')
+          await wait(1550)
+          type('second')
+          store().updateMeta({ title: 'New title' })
+          await wait(150)
+          assert.deepEqual(savedTexts(), ['first'])
+          assert.equal(store().activeProject?.meta.title, 'New title', 'typed while saving')
+          assert.equal(editor().dirty, true)
+          await wait(1600)
+          assert.deepEqual(savedTexts(), ['first', 'second'])
+          assert.equal(editor().dirty, false)
+
+          // A drag is saved when it is done, not in the middle.
+          type('third')
+          editor().beginTransaction('Move')
+          editor().previewTransaction((d) => ({ ...d, lines: [{ ...d.lines[0], start_ms: 5 }] }))
+          await wait(1600)
+          assert.equal(savedTexts().length, 2)
+        } finally {
+          editor().cancelTransaction()
+          stop()
+        }
+      })
+
+      it('runs one save at a time', async () => {
+        let running = 0
+        let most = 0
+        responses.save_project = async () => {
+          most = Math.max(most, ++running)
+          await wait(10)
+          running--
+          return project
+        }
+        type('one')
+        const first = store().saveActiveProject('autosave')
+        type('two')
+        const results = await Promise.all([first, store().saveActiveProject('switch'), store().saveActiveProject('exit')])
+        assert.deepEqual(results, [true, true, true])
+        assert.equal(most, 1)
+        assert.deepEqual(savedTexts(), ['one', 'two'])
+        assert.equal(editor().dirty, false)
+      })
+
+      it('a cancelled drag stays cancelled, and Undo during a drag takes back only the drag', () => {
+        type('kept')
+        const move = (ms: number) =>
+          editor().previewTransaction((d) => ({ ...d, lines: [{ ...d.lines[0], start_ms: ms }] }))
+        editor().beginTransaction('Move line')
+        move(700)
+        editor().cancelTransaction()
+        move(900)
+        editor().commitTransaction()
+        assert.equal(editor().doc?.lines[0].start_ms, 0)
+
+        editor().beginTransaction('Move line')
+        move(700)
+        editor().undo()
+        assert.equal(editor().doc?.lines[0].start_ms, 0)
+        assert.equal(editor().doc?.lines[0].text, 'kept')
+        assert.equal(editor().undoStack.length, 1)
+      })
+
+      it('saves what is on screen before an older version comes back, and Undo returns to it', async () => {
+        responses.restore_save_snapshot = () => ({ project, doc: makeDoc('old version'), has_vocals: false, media_server_port: 41234 })
+        type('unsaved edit')
+        failSaving()
+        assert.equal(await store().restoreSaveSnapshot('abc'), false)
+        assert.equal(ran('restore_save_snapshot').length, 0)
+        assert.equal(editor().doc?.lines[0].text, 'unsaved edit')
+
+        responses.save_project = () => project
+        assert.equal(await store().restoreSaveSnapshot('abc'), true)
+        assert.equal(savedTexts().at(-1), 'unsaved edit')
+        assert.equal(editor().doc?.lines[0].text, 'old version')
+        assert.equal(loads, 0, 'the song must keep playing')
+        editor().undo()
+        assert.equal(editor().doc?.lines[0].text, 'unsaved edit')
+      })
+
+      it('starts a cut-off download again once, unless the song is already there', async () => {
+        const engine = () => ({ state: 'idle', device: 'auto', model: null, vram_mb: null, ffmpeg_path: null })
+        const links = stores.usePendingLinks.getState()
+        links.setLink('cut-off', 'https://example.com/a')
+        links.setLink('finished', 'https://example.com/b')
+        stores.useProjectStore.setState({ activeProject: null, projects: [{ id: 'finished', has_media: true }] })
+        responses.list_jobs = () => []
+        responses.download_media_url = (args) => ({ ...job('download', 'running'), project_id: args.projectId })
+        stores.useJobsStore.setState({ engineStatus: engine() })
+        stores.useJobsStore.setState({ engineStatus: engine() })
+        await settle()
+        assert.deepEqual(ran('download_media_url').map((c) => c.args.projectId), ['cut-off'])
+        assert.deepEqual(Object.keys(stores.usePendingLinks.getState().links), ['cut-off'])
+
+        // The backend may still find that the setup is missing. The link then waits, it does not spin.
+        stores.useJobsStore.setState({ jobs: {} })
+        responses.download_media_url = () => {
+          throw new Error('AI isn\'t set up yet. Click "Set up AI" first.')
+        }
+        stores.useJobsStore.setState({ engineStatus: engine() })
+        await settle()
+        assert.equal(ran('download_media_url').length, 2)
+        assert.deepEqual(Object.keys(stores.usePendingLinks.getState().links), ['cut-off'])
+
+        await store().deleteProject('cut-off')
+        assert.deepEqual(stores.usePendingLinks.getState().links, {})
+        assert.deepEqual(stores.usePendingLinks.getState().lastTried, {})
+      })
     })
   })
 })

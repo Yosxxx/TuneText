@@ -33,7 +33,8 @@ const REASON_LABELS: Record<string, string> = {
   exit: 'Closed the app',
   switch: 'Closed the project',
   import: 'Added lyrics',
-  'before-action': 'Before AI or new lyrics',
+  'before-action': 'Before a big change',
+  restore: 'Restored',
 }
 
 export function SaveHistoryDialog() {
@@ -63,8 +64,7 @@ export function SaveHistoryDialog() {
   const handleRestore = async (hash: string) => {
     setRestoringHash(hash)
     try {
-      await restoreSaveSnapshot(hash)
-      setOpen(false)
+      if (await restoreSaveSnapshot(hash)) setOpen(false)
     } finally {
       setRestoringHash(null)
     }
@@ -79,7 +79,7 @@ export function SaveHistoryDialog() {
             Save history
           </DialogTitle>
           <DialogDescription>
-            Go back to an earlier version of your lyrics.
+            Go back to an earlier version of your lyrics. Undo brings back what you have now.
           </DialogDescription>
         </DialogHeader>
 

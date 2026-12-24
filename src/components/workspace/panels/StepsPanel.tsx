@@ -89,7 +89,9 @@ function SongSource({ projectId }: { projectId: string }) {
   const setRelinkMediaOpen = useUiStore((s) => s.setRelinkMediaOpen)
   const setEngineSetupOpen = useUiStore((s) => s.setEngineSetupOpen)
   // After a failed download the link is still here, ready to try again.
-  const [link, setLink] = useState(() => usePendingLinks.getState().lastTried[projectId] ?? '')
+  const lastTried = usePendingLinks((s) => s.lastTried[projectId] ?? '')
+  const [typed, setTyped] = useState<string | null>(null)
+  const link = typed ?? lastTried
   const [starting, setStarting] = useState(false)
 
   const download = findRunningDownload(jobs, projectId)
@@ -149,13 +151,13 @@ function SongSource({ projectId }: { projectId: string }) {
           e.preventDefault()
           setStarting(true)
           void downloadSong(projectId, link)
-            .then((ok) => ok && setLink(''))
+            .then((ok) => ok && setTyped(null))
             .finally(() => setStarting(false))
         }}
       >
         <Input
           value={link}
-          onChange={(e) => setLink(e.target.value)}
+          onChange={(e) => setTyped(e.target.value)}
           placeholder="Or paste a YouTube link"
           aria-label="YouTube link"
         />
