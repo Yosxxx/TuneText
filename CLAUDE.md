@@ -46,7 +46,8 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - `src/store/`: `editorStore` (lyrics, undo, `locked`), `projectStore` (load/save, `applyJobResult`), `playbackStore` (clock), `jobsStore`, `uiStore`
 - `src/lib/syncController.ts`: the only place that starts syncs and reacts to finished jobs
 - `src/lib/steps.ts`: which of the three steps (song, lyrics, timing) is done and which is next. Shown by `StepsPanel`
-- `src/lib/exportLyrics.ts`: the only place that exports
+- `src/lib/exportLyrics.ts`: the only place that exports. `src/lib/exportCheck.ts`: which times would be missing or made up
+- `src/lib/addedLyrics.ts`: headings and what to tell the user after adding lyrics. `src/lib/textFile.ts`: old text encodings
 - `src/lib/leaveProject.ts`: the only way out of a project (home, new project, closing the window). `src/lib/autosave.ts`: saves after changes
 - `src/lib/projectStorage.ts`: texts kept per project across restarts (`pendingLinks.ts`, `lyricsDrafts.ts`)
 - `src/lib/backgroundVocals.ts`: brackets to background lines, and back again for LRCLIB
@@ -83,6 +84,9 @@ Stack: Tauri v2, React 19, TS, Tailwind v4, Base UI, Dockview, Zustand; Rust bac
 - Link downloads need the AI setup. A link waits in `src/lib/pendingLinks.ts` until its song has arrived, so it survives a restart and starts again by itself. After a failed or cancelled download only the user starts it again.
 - After a project is created no window may open by itself. The Steps panel guides, one question at a time, and never blocks other panels. **Let AI do it** sets `syncWhenReadyId`; `continueWaitingSync` asks for what is missing and then starts. Leaving the project or a failed step clears it.
 - Whether the timing is done is worked out from the lyrics (`isTimed` in `steps.ts`), so Undo changes it too. `project.synced` is only written on save, and lets a finished song keep one word unplaced.
+- Be honest about files: ask before exporting made-up times (`findMissingTimes`), never draw a wave that is not from the song, and say what was left out of a file. A file that can't be read or has no lyrics must not change anything.
+- Song details in an exported file come from the project, not from `doc.metadata`.
+- `extract_tags` refuses files without sound. Tests need a real one: `tags::write_test_wav`.
 - Never invent times. Plain lyrics get `_untimed` lines (saved, never exported, shown as "Not timed"), fixing their text leaves them without words, and in timing by hand a word stays `_parked` until T was pressed for it.
 - While timing by hand, T starts a stopped song and Ctrl+Z also rewinds (`undoTap`).
 - Clicking a word or a problem brings the Edit panel to the front with `revealPanel`, which never opens a closed panel. Not while timing by hand.

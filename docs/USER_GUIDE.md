@@ -57,6 +57,13 @@ Three tools do everything on the timeline:
 - **A pause between two words:** select the first word and choose **Add pause** in the Edit panel.
 - **Background vocals:** put them in brackets when you add lyrics. See below.
 
+### Files and pasted text
+
+- Headings such as `[Chorus]` are left out, because nobody sings them. TuneText tells you which.
+- In an `.lrc` file, lines without a time are kept as **Not timed**.
+- Old text files don't say how their accented letters are written. TuneText goes by the language of the song and asks you to check them.
+- A file without lyrics, or with a mistake in it, never replaces what you have.
+
 ### Background vocals
 
 TuneText reads words in brackets as background vocals when you add lyrics:
@@ -92,6 +99,8 @@ If you export while words are unplaced, TuneText asks first. You can go to them,
 | **LRCLIB (.yaml)** | The same times in the format LRCLIB uses. Background vocals are in brackets, back on their main line where they fit |
 | **.md** | The song title, then each line with its start and end. Easy to read |
 | **.txt** | Only the words |
+
+If lyrics, lines or words have no real times yet, TuneText asks before it exports. You can time them first, or export guessed times on purpose. **Words only (.txt)** never needs times. The title, artist, album and length in the file are the ones you see in the project.
 
 A line in the `.yaml` file looks like this. Times are in milliseconds, so `12400` is 12.4 seconds.
 

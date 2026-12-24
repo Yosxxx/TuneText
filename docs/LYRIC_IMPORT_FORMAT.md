@@ -72,6 +72,7 @@ After any file or pasted text is read, words in `( )` are separated (`src/lib/ba
 
 ### Rules
 - Split on `\n` or `\r\n`, trim leading/trailing whitespace on each line, and **discard blank lines**.
+- Lines that are only a heading in square brackets, such as `[Chorus]` or `[Verse 1: Ana] x2`, are left out. The app says how many.
 - Each remaining line becomes one `Line` entry.
 - Because plain text has no timestamps:
   - Project `synced` is marked `false`.
@@ -93,18 +94,19 @@ Hold the tempo steady till the morning breaks
 Both `.lrc` and `.elrc` are parsed by `parse_lrc` and `doc_from_timed` (and `parse_enhanced_body` when `<mm:ss.xx>` tags are present).
 
 ### 3.1 Timestamp Grammar
-- **Line timestamp:** `\[(\d+):(\d+(?:\.\d+)?)\]` — e.g. `[00:04.20]`, `[1:05.5]`, `[02:14.250]`, `[03:00]`.
-- **Word timestamp (eLRC):** `<(\d+):(\d+(?:\.\d+)?)>` — e.g. `<00:04.20>`, `<01:12.05>`.
+- **Line timestamp:** `\[(\d+):(\d+(?:[.:]\d+)?)\]` — e.g. `[00:04.20]`, `[00:04:20]` (the same time), `[1:05.5]`, `[02:14.250]`, `[03:00]`.
+- **Word timestamp (eLRC):** `<(\d+):(\d+(?:[.:]\d+)?)>` — e.g. `<00:04.20>`, `<01:12.05>`.
 - Minutes (`\d+`) and seconds (`\d+(?:\.\d+)?`) are converted via:
   ```text
   ms = round((minutes * 60.0 + seconds) * 1000.0)
   ```
 
 ### 3.2 Metadata Tags & Untimed Lines
-- Lines **without** at least one `[m:s]` timestamp (blank lines, comments, ID tags such as `[ti:Song Title]`, `[ar:Artist]`, `[al:Album]`, `[offset:+0]`) are **skipped**.
+- ID tags such as `[ti:Song Title]` or `[ar:Artist]`, headings such as `[Chorus]` and blank lines are **skipped**.
+- `[offset:+500]` moves every line and word 500 ms **earlier**, a negative number moves them later.
+- Other lines **without** a `[m:s]` timestamp are kept as lines that are not timed yet (`_untimed`), spread between the times around them.
 - All `[...]` bracket sequences are stripped from the line body before trimming.
-- If the input is non-empty and contains **zero** valid `[m:s]` timestamps, import fails with:
-  `No valid [mm:ss.xx] LRC timestamps found`.
+- If the input is non-empty and contains **zero** valid `[m:s]` timestamps, import fails. In the app, a file without any timestamp is read as plain text instead.
 
 ### 3.3 Multiple Timestamps per Line (Repeated Chorus)
 A single line may have multiple `[mm:ss.xx]` prefixes:
@@ -184,7 +186,8 @@ lines:                         # array of Line objects (default [])
 ```
 
 ### 4.2 Field Invariants
-- All timestamps (`duration_ms`, `start_ms`, `end_ms`) **must be non-negative integers** in milliseconds (`u64`). Floats (`1200.5`), negative numbers (`-50`), and strings (`"00:01.20"`) fail YAML deserialization.
+- All timestamps (`duration_ms`, `start_ms`, `end_ms`) are milliseconds. Decimals (`1200.5`) are rounded. Negative numbers (`-50`) and text (`"00:01.20"`) are refused with the number of the line.
+- A file without any lyric line is refused and changes nothing. An LRCLIB file with only `plain` text is read as plain lyrics.
 - **`words[].text` trailing-space invariant:**
   - Non-final words keep their trailing space: `"City "`, `"lights "`, `"(yeah "`
   - The last word in `line.words` has **no** trailing space: `"rain"`, `"yeah)"`
@@ -236,12 +239,12 @@ lines:
 
 ## 5. Invalid Examples (Common Errors to Avoid)
 
-1. **Float or string timestamps in YAML (fails `u64` parse):**
+1. **Text or negative timestamps in YAML:**
    ```yaml
    # INVALID
    lines:
      - text: "Hello"
-       start_ms: 1.5          # Must be integer 1500
+       start_ms: -5           # Must be 0 or more
        end_ms: "00:03.00"     # Must be integer 3000
    ```
 2. **Wrong key name `parked` instead of `_parked` in YAML (silently ignored):**
@@ -259,7 +262,7 @@ lines:
    ```
 4. **LRC header-only file without `[mm:ss.xx]` lyric lines (rejected):**
    ```lrc
-   # INVALID (returns "No valid [mm:ss.xx] LRC timestamps found")
+   # INVALID (there are no lyrics in it)
    [ti:Midnight Signal]
    [ar:Neon Telemetry]
    ```
