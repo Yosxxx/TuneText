@@ -285,7 +285,9 @@ describe('Gate 2 reproducible edge-case regressions', () => {
     ])
     const overlapIssue = scanIssues(doc).find((i) => i.kind === 'line_overlap')
     assert.ok(overlapIssue)
-    const trimFix = overlapIssue.quickFixes.find((f) => f.kind === 'trim_overlap')!
+    // Word b starts after the next line, so the fix would crush it and is not offered.
+    assert.equal(overlapIssue.quickFixes.some((f) => f.kind === 'trim_overlap'), false)
+    const trimFix = { kind: 'trim_overlap' as const, label: '', lineIdx: 1, otherLineIdx: 0 }
     const fixed = applyQuickFix(doc, trimFix)
     const prevLine = fixed.lines[0]
     const lastWord = prevLine.words![1]

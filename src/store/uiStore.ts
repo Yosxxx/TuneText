@@ -42,8 +42,17 @@ export const STUDIO_TOOLS: readonly ToolMeta[] = [
 ]
 
 export type StudioContextMenuState =
-  | { kind: 'line'; x: number; y: number; lineIdx: number; timeMs: number }
-  | { kind: 'word'; x: number; y: number; lineIdx: number; wordIdx: number; timeMs: number }
+  | { kind: 'line'; x: number; y: number; lineIdx: number; timeMs: number; fromList?: boolean }
+  | {
+      kind: 'word'
+      x: number
+      y: number
+      lineIdx: number
+      wordIdx: number
+      timeMs: number
+      /** Opened in the Lyrics panel, where the mouse does not point at a time in the song. */
+      fromList?: boolean
+    }
   | { kind: 'breath_gap'; x: number; y: number; lineIdx: number; wordIdx: number; timeMs: number }
   | { kind: 'timeline'; x: number; y: number; timeMs: number }
   | { kind: 'monitor'; x: number; y: number }

@@ -130,7 +130,9 @@ export function Titlebar() {
     editor.mutateDoc(separateBackgroundVocals, { label: 'Separate background vocals' })
     if (editor.locked) return
     if (useEditorStore.getState().doc === before) {
-      toast.info('No words in brackets to separate.')
+      toast.info(
+        'No words in brackets found. To mark a whole line, select it and choose Background vocal in the Edit panel.',
+      )
     } else {
       toast.success('Words in brackets are now background vocals.')
     }

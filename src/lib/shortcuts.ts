@@ -7,6 +7,8 @@ import {
   startHandTiming,
   tapStampWord,
 } from '@/lib/editOps'
+import { commitTyping } from '@/lib/commitTyping'
+import { deleteLines, getActionLines } from '@/lib/lineActions'
 import { finishTimingByHand } from '@/lib/handTiming'
 import { soundEngine } from '@/engine/audio/soundEngine'
 import { useEditorStore } from '@/store/editorStore'
@@ -96,6 +98,7 @@ export function installStudioShortcuts(): () => void {
       if (!modalOpen) {
         e.preventDefault()
         e.stopPropagation()
+        commitTyping()
         void useProjectStore.getState().saveActiveProject('manual')
       }
       return
@@ -304,7 +307,8 @@ export function installStudioShortcuts(): () => void {
       return
     }
 
-    // Delete / Backspace makes the selected word unplaced (never deletes word text)
+    // Delete / Backspace makes the selected word unplaced (never deletes word text).
+    // Delete removes the selected line or lines.
     if (!mod && !e.altKey && !e.shiftKey && (e.key === 'Delete' || e.key === 'Backspace')) {
       const editor = useEditorStore.getState()
       if (
@@ -319,6 +323,14 @@ export function installStudioShortcuts(): () => void {
         editor.mutateDoc((d) => parkWord(d, li, wi), {
           label: 'Unplace word',
         })
+      } else if (
+        e.key === 'Delete' &&
+        editor.selectedLineIdx != null &&
+        editor.selectedWordIdx == null &&
+        editor.doc?.lines[editor.selectedLineIdx]
+      ) {
+        e.preventDefault()
+        deleteLines(getActionLines(editor.selectedLineIdx))
       }
     }
   }

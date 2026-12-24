@@ -61,7 +61,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: 'Ctrl+Z', description: 'Undo' },
       { keys: 'Ctrl+Shift+Z', description: 'Redo' },
-      { keys: 'Delete', description: 'Unplace the word: it stays in the lyrics, without a time' },
+      { keys: 'Delete', description: 'Unplace the word (it stays, without a time), or delete the line' },
       { keys: 'Ctrl+S', description: 'Save' },
       { keys: 'Ctrl+N', description: 'New project' },
       { keys: '? / F1', description: 'Show this list' },

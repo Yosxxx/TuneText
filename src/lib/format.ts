@@ -8,6 +8,23 @@ export function fmtTimeMs(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(remMs).padStart(3, '0')}`
 }
 
+/** Read a time the user typed: "28.5" (seconds), "0:28.5" or "00:28.500". Null when it is none. */
+export function parseTimeMs(text: string): number | null {
+  const match = /^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d*)?|\.\d+)$/.exec(
+    text.trim().replace(',', '.').replace(/\s*s$/i, ''),
+  )
+  if (!match) return null
+  const [, hours, minutes, seconds] = match
+  if (minutes !== undefined && Number(seconds) >= 60) return null
+  if (hours !== undefined && Number(minutes) >= 60) return null
+  return Math.round((Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds)) * 1000)
+}
+
+/** Format a short length as seconds: "0.42 s" */
+export function fmtSeconds(ms: number): string {
+  return `${Number((ms / 1000).toFixed(3))} s`
+}
+
 /** Format milliseconds as compact duration: "3:34" or "1:04:12" */
 export function fmtDurationShort(ms: number): string {
   const safe = Math.max(0, Math.round(Number.isFinite(ms) ? ms : 0))

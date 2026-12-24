@@ -1,4 +1,4 @@
-import type { LyricsDoc, Word } from '../types/lyrics.ts'
+import type { Line, LyricsDoc, Word } from '../types/lyrics.ts'
 import {
   MIN_LINE_MS,
   MIN_WORD_MS,
@@ -6,10 +6,12 @@ import {
   getNextPlacedWordIndex,
   getPrevPlacedWordIndex,
   getWordEffectiveEnd,
+  moveLineBefore,
   setLineRole,
   trimWordRightBreathGap,
   unparkWordAt,
 } from './editOps.ts'
+import { fmtSeconds } from './format.ts'
 
 export type IssueKind =
   | 'short_word'
@@ -25,6 +27,7 @@ export type IssueSeverity = 'error' | 'warning'
 
 export type QuickFixKind =
   | 'trim_overlap'
+  | 'swap_lines'
   | 'mark_adlib'
   | 'cap_held_word'
   | 'insert_breath_gap'
@@ -78,6 +81,20 @@ function cloneDoc(doc: LyricsDoc): LyricsDoc {
   }
 }
 
+const SHORT_LINE_MS = 300
+const SHORT_WORD_MS = 60
+/** Less than this for each word means a line is crammed. */
+const CRAMMED_WORD_MS = 100
+
+/** True when a line can end at `ms` without squeezing any of its words. */
+function canEndAt(line: Line, ms: number): boolean {
+  const placed = (line.words ?? []).filter((w) => !w._parked)
+  return (
+    ms - line.start_ms >= Math.max(SHORT_LINE_MS, placed.length * CRAMMED_WORD_MS) &&
+    placed.every((w) => w.start_ms <= ms - SHORT_WORD_MS)
+  )
+}
+
 export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
   if (!doc || doc.lines.length === 0) return []
 
@@ -99,14 +116,28 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
             severity: 'warning',
             lineIdx,
             seekMs: Math.max(0, Math.round(line.start_ms)),
-            message: `Line ${lineIdx + 1} starts before line ${prevLeadIdx + 1} ends (${Math.round(overlapMs)} ms)`,
+            message: `Line ${lineIdx + 1} starts before line ${prevLeadIdx + 1} ends (${fmtSeconds(overlapMs)})`,
             quickFixes: [
-              {
-                kind: 'trim_overlap',
-                label: 'End the earlier line sooner',
-                lineIdx,
-                otherLineIdx: prevLeadIdx,
-              },
+              ...(line.start_ms < prevLead.start_ms
+                ? [
+                    {
+                      kind: 'swap_lines' as const,
+                      label: 'Put this line first',
+                      lineIdx,
+                      otherLineIdx: prevLeadIdx,
+                    },
+                  ]
+                : []),
+              ...(canEndAt(prevLead, line.start_ms)
+                ? [
+                    {
+                      kind: 'trim_overlap' as const,
+                      label: 'End the earlier line sooner',
+                      lineIdx,
+                      otherLineIdx: prevLeadIdx,
+                    },
+                  ]
+                : []),
               {
                 kind: 'mark_adlib',
                 label: 'Mark as background vocal',
@@ -119,21 +150,21 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
       prevLeadIdx = lineIdx
     }
 
-    if (lineDur < 300) {
+    if (lineDur < SHORT_LINE_MS) {
       issues.push({
         id: `short_line:${lineIdx}`,
         kind: 'short_line',
         severity: 'warning',
         lineIdx,
         seekMs: Math.max(0, Math.round(line.start_ms)),
-        message: `Line ${lineIdx + 1} is very short (${Math.round(lineDur)} ms)`,
+        message: `Line ${lineIdx + 1} is very short (${fmtSeconds(lineDur)})`,
         quickFixes: [],
       })
     }
 
     const words = line.words ?? []
     const placedCount = words.reduce((acc, w) => (w._parked ? acc : acc + 1), 0)
-    if (placedCount >= 2 && lineDur / placedCount < 100) {
+    if (placedCount >= 2 && lineDur / placedCount < CRAMMED_WORD_MS) {
       issues.push({
         id: `crammed_line:${lineIdx}`,
         kind: 'crammed_line',
@@ -211,7 +242,7 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
         })
       }
 
-      if (wordDur >= 0 && wordDur < 60) {
+      if (wordDur >= 0 && wordDur < SHORT_WORD_MS) {
         issues.push({
           id: `short_word:${lineIdx}:${wordIdx}`,
           kind: 'short_word',
@@ -219,7 +250,7 @@ export function scanIssues(doc: LyricsDoc | null): TimingIssue[] {
           lineIdx,
           wordIdx,
           seekMs: Math.max(0, Math.round(w.start_ms)),
-          message: `Word "${w.text.trim()}" is very short (${Math.round(wordDur)} ms)`,
+          message: `Word "${w.text.trim()}" is very short (${fmtSeconds(wordDur)})`,
           quickFixes: [
             {
               kind: 'spread_words',
@@ -321,6 +352,13 @@ export function applyQuickFix(doc: LyricsDoc, fix: IssueQuickFix): LyricsDoc {
         }
       }
       return nextDoc
+    }
+
+    case 'swap_lines': {
+      const line = doc.lines[fix.lineIdx]
+      const other = fix.otherLineIdx != null ? doc.lines[fix.otherLineIdx] : undefined
+      if (!line || !other || line.start_ms >= other.start_ms) return doc
+      return moveLineBefore(doc, fix.lineIdx, fix.otherLineIdx!)
     }
 
     case 'mark_adlib': {

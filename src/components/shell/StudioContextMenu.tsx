@@ -21,18 +21,23 @@ import {
 import { soundEngine } from '@/engine/audio/soundEngine'
 import {
   addLine,
-  deleteLine,
+  canSplitLine,
   detachWordBreathGap,
   getWordEffectiveEnd,
   glueWordToNext,
   mergeLines,
   parkWord,
-  setLineRole,
-  splitLineAt,
-  tapStampWord,
   trimWordRightBreathGap,
 } from '@/lib/editOps'
 import { fmtTimeMs } from '@/lib/format'
+import {
+  deleteLines,
+  getActionLines,
+  setRole,
+  setStartHere,
+  splitBeforeWord,
+  splitLine,
+} from '@/lib/lineActions'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
 import { usePlaybackStore, type StemMode } from '@/store/playbackStore'
@@ -121,20 +126,28 @@ export function StudioContextMenu() {
   if (menu.kind === 'line') {
     const line = doc?.lines[menu.lineIdx]
     const isBg = line?.role === 'bg'
-    const canSplit =
-      Boolean(line) && line!.end_ms - line!.start_ms >= 100
-    const { rangeAnchorIdx: anchor, rangeEndIdx: end } = editor
-    const selectedRange: [number, number] | null =
-      anchor !== null &&
-      end !== null &&
-      menu.lineIdx >= Math.min(anchor, end) &&
-      menu.lineIdx <= Math.max(anchor, end)
-        ? [Math.min(anchor, end), Math.max(anchor, end)]
-        : null
+    const chosen = getActionLines(menu.lineIdx)
+    const count = chosen[1] - chosen[0] + 1
+    const many = count > 1
+    const clock = playback.getClockMs()
+    const songIsInLine = Boolean(line) && clock > line!.start_ms + 50 && clock < line!.end_ms - 50
+    // The list has no position to split at, so use the song or the middle of the line.
+    const splitMs = !menu.fromList
+      ? menu.timeMs
+      : songIsInLine
+        ? clock
+        : line
+          ? (line.start_ms + line.end_ms) / 2
+          : 0
     const canMerge = Boolean(doc) && menu.lineIdx < (doc?.lines.length ?? 0) - 1
 
     rows.push(
-      { kind: 'header', title: `Line ${menu.lineIdx + 1} · ${fmtTimeMs(menu.timeMs)}` },
+      {
+        kind: 'header',
+        title: many
+          ? `Lines ${chosen[0] + 1}–${chosen[1] + 1} selected`
+          : `Line ${menu.lineIdx + 1} · ${fmtTimeMs(menu.timeMs)}`,
+      },
       {
         kind: 'item',
         id: 'line-audition',
@@ -149,47 +162,35 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-role',
-        label: isBg ? 'Mark as main vocal' : 'Mark as background vocal',
+        label: `Mark ${many ? `${count} lines ` : ''}as ${isBg ? 'main' : 'background'} vocal`,
         icon: <Tag className="size-3.5 text-track-bg" />,
         disabled: !line,
-        onSelect: () => {
-          editor.mutateDoc((d) => setLineRole(d, menu.lineIdx, isBg ? null : 'bg'), {
-            label: isBg ? 'Mark as main vocal' : 'Mark as background vocal',
-          })
-        },
+        onSelect: () => setRole(chosen, isBg ? null : 'bg'),
       },
       {
         kind: 'item',
         id: 'line-resync',
-        label: selectedRange ? 'Time these lines again…' : 'Time this line again…',
+        label: many ? 'Time these lines again…' : 'Time this line again…',
         icon: <RefreshCw className="size-3.5 text-playhead" />,
         disabled: !line || editor.locked,
-        onSelect: () => ui.openResyncDialog(selectedRange ?? [menu.lineIdx, menu.lineIdx]),
+        onSelect: () => ui.openResyncDialog(chosen),
       },
       { kind: 'separator' },
       {
         kind: 'item',
         id: 'line-split',
-        label: 'Split here',
+        label: menu.fromList && !songIsInLine ? 'Split in the middle' : 'Split here',
         shortcut: 'C',
         icon: <Scissors className="size-3.5" />,
-        disabled: !canSplit,
-        onSelect: () => {
-          if (!line) return
-          const clock = playback.getClockMs()
-          const splitMs =
-            clock > line.start_ms + 50 && clock < line.end_ms - 50 ? clock : menu.timeMs
-          editor.mutateDoc((d) => splitLineAt(d, menu.lineIdx, splitMs), {
-            label: 'Split line',
-          })
-        },
+        disabled: many || !canSplitLine(line),
+        onSelect: () => splitLine(menu.lineIdx, splitMs),
       },
       {
         kind: 'item',
         id: 'line-merge',
         label: 'Join with next line',
         icon: <Merge className="size-3.5" />,
-        disabled: !canMerge,
+        disabled: many || !canMerge,
         onSelect: () => {
           editor.mutateDoc((d) => mergeLines(d, menu.lineIdx), {
             label: 'Merge lines',
@@ -222,15 +223,12 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'line-delete',
-        label: 'Delete line',
+        label: many ? `Delete ${count} lines` : 'Delete line',
+        shortcut: 'Del',
         icon: <Trash2 className="size-3.5" />,
         destructive: true,
         disabled: !line,
-        onSelect: () => {
-          editor.mutateDoc((d) => deleteLine(d, menu.lineIdx), {
-            label: 'Delete line',
-          })
-        },
+        onSelect: () => deleteLines(chosen),
       },
     )
   } else if (menu.kind === 'word') {
@@ -264,23 +262,21 @@ export function StudioContextMenu() {
         shortcut: 'T',
         icon: <Timer className="size-3.5 text-playhead" />,
         disabled: !word,
-        onSelect: () => {
-          const stampMs = playback.isPlaying ? playback.heardMs() : menu.timeMs
-          let nextLineIdx: number | null = null
-          let nextWordIdx: number | null = null
-          editor.mutateDoc(
-            (d) => {
-              const res = tapStampWord(d, menu.lineIdx, menu.wordIdx, stampMs)
-              nextLineIdx = res.nextLineIdx
-              nextWordIdx = res.nextWordIdx
-              return res.doc
-            },
-            { label: 'Set word start' },
-          )
-          if (nextLineIdx !== null) {
-            editor.selectLine(nextLineIdx, nextWordIdx)
-          }
-        },
+        // In the timeline "here" is where the mouse is, in the list it is the song position.
+        onSelect: () =>
+          setStartHere(
+            menu.lineIdx,
+            menu.wordIdx,
+            menu.fromList || playback.isPlaying ? undefined : menu.timeMs,
+          ),
+      },
+      {
+        kind: 'item',
+        id: 'word-split-before',
+        label: 'Split line before this word',
+        icon: <Scissors className="size-3.5" />,
+        disabled: menu.wordIdx < 1 || !word || word._parked === true || !canSplitLine(line),
+        onSelect: () => splitBeforeWord(menu.lineIdx, menu.wordIdx),
       },
       { kind: 'separator' },
       {
@@ -346,7 +342,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'gap-expand',
-        label: 'Longer pause (+100 ms)',
+        label: 'Longer pause (+0.1 s)',
         icon: <Maximize2 className="size-3.5" />,
         disabled: !word || word.end_ms == null,
         onSelect: () => {
@@ -361,7 +357,7 @@ export function StudioContextMenu() {
       {
         kind: 'item',
         id: 'gap-shrink',
-        label: 'Shorter pause (−100 ms)',
+        label: 'Shorter pause (−0.1 s)',
         icon: <Minimize2 className="size-3.5" />,
         disabled: !word || word.end_ms == null,
         onSelect: () => {

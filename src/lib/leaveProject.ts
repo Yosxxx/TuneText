@@ -1,4 +1,5 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { commitTyping } from '@/lib/commitTyping'
 import { logAction } from '@/lib/logger'
 import { useEditorStore } from '@/store/editorStore'
 import { useProjectStore } from '@/store/projectStore'
@@ -12,6 +13,7 @@ function hasUnsavedChanges(): boolean {
 
 /** Save, then leave. When saving fails the project stays open and the user decides. */
 export async function leaveProject(target: LeaveTarget): Promise<void> {
+  commitTyping()
   // Something may be typed while a save runs, so look again after each one.
   for (let i = 0; i < 3 && hasUnsavedChanges(); i++) {
     const saved = await useProjectStore
@@ -45,7 +47,9 @@ export function installCloseGuard(): () => void {
   let disposed = false
   void getCurrentWindow()
     .onCloseRequested((event) => {
-      if (windowMayClose || !hasUnsavedChanges()) return
+      if (windowMayClose) return
+      commitTyping()
+      if (!hasUnsavedChanges()) return
       event.preventDefault()
       void leaveProject('exit')
     })

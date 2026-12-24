@@ -372,6 +372,7 @@ export function LyricsPanel() {
                       y: e.clientY,
                       lineIdx: li,
                       timeMs: line.start_ms,
+                      fromList: true,
                     })
                   }}
                   className={cn(
@@ -465,6 +466,8 @@ export function LyricsPanel() {
                                 seekTo(word.start_ms)
                               }}
                               onContextMenu={(e) => {
+                                // With several lines selected the menu is about those lines.
+                                if (inRange) return
                                 e.preventDefault()
                                 e.stopPropagation()
                                 selectWord(li, wi)
@@ -475,6 +478,7 @@ export function LyricsPanel() {
                                   lineIdx: li,
                                   wordIdx: wi,
                                   timeMs: word.start_ms,
+                                  fromList: true,
                                 })
                               }}
                               className={cn(
