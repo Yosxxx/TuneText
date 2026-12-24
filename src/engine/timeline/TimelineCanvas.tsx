@@ -8,6 +8,8 @@ import {
   type TrackHeights,
 } from '@/engine/timeline/renderer'
 import { getWordEffectiveEnd, unparkWordAt } from '@/lib/editOps'
+import { commitTyping } from '@/lib/commitTyping'
+import { getActionLines } from '@/lib/lineActions'
 import { isTauriRuntime, peaksUrl } from '@/lib/tauri'
 import {
   clampTimelinePps,
@@ -455,6 +457,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
   )
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Taking hold of the timeline changes the selection before a text box loses the focus.
+    commitTyping()
     const params = buildDragParams(e)
     if (!params) return
     const result = dragRef.current.pointerDown(params)
@@ -644,7 +648,8 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     }
 
     if (hit.lineIdx != null) {
-      editor.selectLine(hit.lineIdx, null)
+      const [first, last] = getActionLines(hit.lineIdx)
+      if (first === last) editor.selectLine(hit.lineIdx, null)
       ui.openContextMenu({
         kind: 'line',
         x: e.clientX,

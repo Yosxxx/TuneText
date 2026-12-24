@@ -68,6 +68,25 @@ export function computeTrackLayout(heights: TrackHeights): TrackLayout {
   return { rulerY, audioY, vocalsY, linesY, wordsY, parkedY, totalHeight: y }
 }
 
+/** Height of the Words row while lines overlap and it shows two rows of words. */
+export const TWO_LANE_WORDS_HEIGHT = 56
+
+/** Where a line's words are drawn and clicked. Overlapping lines get a row each. */
+export function getWordLane(
+  heights: TrackHeights,
+  layout: TrackLayout,
+  hasAnySubLane: boolean,
+  subLane: 0 | 1,
+): { y: number; height: number } {
+  if (!hasAnySubLane) {
+    const pad = 4
+    return { y: layout.wordsY + pad, height: Math.max(18, heights.words - pad * 2) }
+  }
+  const pad = 3
+  const height = Math.max(8, Math.floor((heights.words - pad * 3) / 2))
+  return { y: layout.wordsY + pad + subLane * (height + pad), height }
+}
+
 export interface TimelineRenderState {
   width: number
   height: number
@@ -417,8 +436,6 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   }
 
   // 4. Words Track + Breath-Gap Hatch Connectors + Parked Row
-  const wordPad = 4
-  const wordH = Math.max(18, heights.words - wordPad * 2)
   const parkedPad = 4
   const parkedH = Math.max(16, heights.parked - parkedPad * 2)
 
@@ -426,6 +443,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     const line = lines[li]
     if (line.end_ms < visibleStartMs - 2000 || line.start_ms > visibleEndMs + 2000) continue
     const words = line.words ?? []
+    const { y: wy, height: wordH } = getWordLane(heights, layout, hasAnySubLane, subLanes[li] ?? 0)
 
     for (let wi = 0; wi < words.length; wi++) {
       const word = words[wi]
@@ -467,7 +485,6 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
 
       const isSel = selectedLineIdx === li && selectedWordIdx === wi
       const wordIssueSev = wordIssueMap.get(`${li}:${wi}`)
-      const wy = layout.wordsY + wordPad
 
       // Explicit breath-gap hatch connector when word.end_ms < nextBoundary
       if (word.end_ms != null && word.end_ms < nextBoundary - 4) {
@@ -525,7 +542,12 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
   if (holdTPreview) {
     const px1 = msToX(holdTPreview.startMs)
     const px2 = Math.max(px1 + 4, msToX(currentMs))
-    const wy = layout.wordsY + wordPad
+    const { y: wy, height: wordH } = getWordLane(
+      heights,
+      layout,
+      hasAnySubLane,
+      subLanes[holdTPreview.lineIdx] ?? 0,
+    )
     ctx.save()
     ctx.fillStyle = 'rgba(250, 204, 21, 0.22)'
     ctx.strokeStyle = '#FACC15'

@@ -3,11 +3,13 @@ import { ToolStrip } from '@/components/workspace/ToolStrip'
 import {
   DEFAULT_TRACK_HEIGHTS,
   fitTrackHeights,
+  TWO_LANE_WORDS_HEIGHT,
   type TrackHeights,
   type TrackKey,
 } from '@/engine/timeline/renderer'
 import { TimelineCanvas } from '@/engine/timeline/TimelineCanvas'
 import { cn } from '@/lib/utils'
+import { useEditorStore } from '@/store/editorStore'
 import { useProjectStore } from '@/store/projectStore'
 
 export function TimelinePanel() {
@@ -19,7 +21,16 @@ export function TimelinePanel() {
 
   const rowsRef = useRef<HTMLDivElement>(null)
   const [rowsHeight, setRowsHeight] = useState(0)
-  const fitted = useMemo(() => fitTrackHeights(heights, rowsHeight), [heights, rowsHeight])
+  // Overlapping lines show their words in two rows, which need more room.
+  const twoWordRows = useEditorStore((s) => s.hasAnySubLane)
+  const fitted = useMemo(
+    () =>
+      fitTrackHeights(
+        twoWordRows ? { ...heights, words: Math.max(heights.words, TWO_LANE_WORDS_HEIGHT) } : heights,
+        rowsHeight,
+      ),
+    [heights, rowsHeight, twoWordRows],
+  )
 
   useEffect(() => {
     const el = rowsRef.current
