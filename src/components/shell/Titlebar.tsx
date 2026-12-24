@@ -45,6 +45,7 @@ import { AI_STATUS_LABEL, getAiStatus } from '@/lib/aiStatus'
 import { separateBackgroundVocals } from '@/lib/backgroundVocals'
 import { EXPORT_ITEMS, requestExport } from '@/lib/exportLyrics'
 import { leaveProject } from '@/lib/leaveProject'
+import { isTimed } from '@/lib/steps'
 import { isTauriRuntime } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 import { PANEL_META, REQUIRED_PANELS } from '@/lib/workspaceLayout'
@@ -79,8 +80,11 @@ export function Titlebar() {
   const saveActiveProject = useProjectStore((s) => s.saveActiveProject)
 
   const dirty = useEditorStore((s) => s.dirty)
-  const canUndo = useEditorStore((s) => s.canUndo())
-  const canRedo = useEditorStore((s) => s.canRedo())
+  const locked = useEditorStore((s) => s.locked)
+  const canUndo = useEditorStore((s) => s.canUndo() && !s.locked)
+  const canRedo = useEditorStore((s) => s.canRedo() && !s.locked)
+  const synced = useProjectStore((s) => s.activeProject?.synced ?? false)
+  const timed = useEditorStore((s) => isTimed(s.doc, synced))
   const undo = useEditorStore((s) => s.undo)
   const redo = useEditorStore((s) => s.redo)
   const issueCount = useEditorStore((s) => s.issues.length)
@@ -191,20 +195,23 @@ export function Titlebar() {
                 <DropdownMenuShortcut>Ctrl+S</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!activeBundle}
+                disabled={!activeBundle || locked}
                 onClick={() => setSaveHistoryOpen(true)}
               >
                 <History />
                 Save history…
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!activeBundle}
+                disabled={!activeBundle || locked}
                 onClick={() => setRelinkMediaOpen(true)}
               >
                 <Link2 />
                 Choose song file…
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={!activeBundle} onClick={() => setAddLyricsOpen(true)}>
+              <DropdownMenuItem
+                disabled={!activeBundle || locked}
+                onClick={() => setAddLyricsOpen(true)}
+              >
                 <FileUp />
                 Add lyrics…
               </DropdownMenuItem>
@@ -270,7 +277,10 @@ export function Titlebar() {
                 Previous timing problem
                 <DropdownMenuShortcut>Shift+N</DropdownMenuShortcut>
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={!activeBundle} onClick={handleSeparateBackground}>
+              <DropdownMenuItem
+                disabled={!activeBundle || locked}
+                onClick={handleSeparateBackground}
+              >
                 <MicVocal />
                 Separate background vocals
               </DropdownMenuItem>
@@ -441,7 +451,13 @@ export function Titlebar() {
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={!activeBundle}
-              className="inline-flex h-6 items-center gap-1.5 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition-colors outline-none hover:bg-primary/85 focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                'inline-flex h-6 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                // Quiet until there is something finished to export.
+                timed
+                  ? 'border-transparent bg-primary text-primary-foreground hover:bg-primary/85'
+                  : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
             >
               <Download className="size-3" />
               Export

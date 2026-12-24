@@ -216,6 +216,10 @@ export function DockWorkspace() {
     if (!api) return
 
     const existing = api.getPanel(panelFocusRequest.id)
+    if (panelFocusRequest.onlyIfOpen) {
+      if (existing && !api.hasMaximizedGroup()) existing.api.setActive()
+      return
+    }
     if (existing) {
       if (api.hasMaximizedGroup() && !existing.api.isMaximized()) {
         api.exitMaximizedGroup()

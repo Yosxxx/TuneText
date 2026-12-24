@@ -45,6 +45,7 @@ export function InspectorPanel() {
   const issues = useEditorStore((s) => s.issues)
   const selectedLineIdx = useEditorStore((s) => s.selectedLineIdx)
   const selectedWordIdx = useEditorStore((s) => s.selectedWordIdx)
+  const locked = useEditorStore((s) => s.locked)
   const mutateDoc = useEditorStore((s) => s.mutateDoc)
   const beginTransaction = useEditorStore((s) => s.beginTransaction)
   const previewTransaction = useEditorStore((s) => s.previewTransaction)
@@ -143,7 +144,7 @@ export function InspectorPanel() {
   }
 
   const startScrubEdge = (edge: TimeEdge, e: React.PointerEvent<HTMLLabelElement>) => {
-    if (word?._parked) return
+    if (word?._parked || locked) return
     e.preventDefault()
     commitTyping()
     const baseline = useEditorStore.getState().doc
@@ -234,7 +235,16 @@ export function InspectorPanel() {
 
   return (
     <ScrollArea className="h-full w-full bg-card">
-      <div className="flex flex-col gap-3 p-3">
+      {/* A disabled fieldset turns off every field and button in it while AI works. */}
+      <fieldset
+        disabled={locked}
+        className={cn('flex min-w-0 flex-col gap-3 p-3', locked && 'opacity-60')}
+      >
+        {locked && (
+          <p className="text-[11px] text-muted-foreground">
+            AI is timing the lyrics. You can edit again when it is done.
+          </p>
+        )}
         {/* Selection Header */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -245,9 +255,62 @@ export function InspectorPanel() {
             {isParked && <Badge variant="parked">Unplaced</Badge>}
           </div>
           <span className="font-timecode text-[10px] text-muted-foreground">
-            {isParked ? 'no time yet' : fmtTimeMs(activeStartMs)}
+            {isParked || line._untimed ? 'no time yet' : fmtTimeMs(activeStartMs)}
           </span>
         </div>
+
+        {/* Problems come first: that is why the user is here */}
+        {selectionIssues.length > 0 && (
+          <>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-status-warn uppercase">
+                <AlertTriangle className="size-3" />
+                <span>Timing problems ({selectionIssues.length})</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {selectionIssues.map((issue) => (
+                  <div
+                    key={issue.id}
+                    className="flex flex-col gap-1.5 rounded-md border border-border bg-surface-recessed p-2"
+                  >
+                    <span
+                      className={cn(
+                        'text-[11px]',
+                        issue.severity === 'error' ? 'text-status-err' : 'text-foreground/90',
+                      )}
+                    >
+                      {issue.message}
+                    </span>
+                    {issue.quickFixes.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {issue.quickFixes.map((fix) => (
+                          <Button
+                            key={`${issue.id}-${fix.kind}`}
+                            size="xs"
+                            variant="secondary"
+                            onClick={() =>
+                              mutateDoc((d) => applyQuickFix(d, fix), {
+                                label: fix.label,
+                                // The line moved up, so keep it selected there.
+                                ...(fix.kind === 'swap_lines'
+                                  ? { selection: { selectedLineIdx: fix.otherLineIdx ?? null } }
+                                  : {}),
+                              })
+                            }
+                          >
+                            <Sparkles className="size-2.5 text-playhead" />
+                            {fix.label}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <Separator />
+          </>
+        )}
 
         {/* Text Input (editing a line keeps its word times) */}
         <div className="flex flex-col gap-1">
@@ -282,7 +345,9 @@ export function InspectorPanel() {
                 key={`${edge}:${selectedLineIdx}:${target}`}
                 label={edge === 'start' ? 'Start' : 'End'}
                 disabled={isParked}
-                value={fmtTimeMs(edge === 'start' ? activeStartMs : activeEndMs)}
+                value={
+                  line._untimed ? '' : fmtTimeMs(edge === 'start' ? activeStartMs : activeEndMs)
+                }
                 onCommit={(text) => commitTime(edge, text)}
                 className="font-timecode px-1.5 text-[11px]"
               />
@@ -291,7 +356,7 @@ export function InspectorPanel() {
           <div className="flex min-w-0 flex-col gap-1">
             <span className="text-[10px] text-muted-foreground">Length</span>
             <div className="font-timecode flex h-7 items-center rounded-md border border-border bg-surface-recessed px-2 text-[11px] text-foreground/85">
-              {isParked ? '—' : fmtSeconds(durationMs)}
+              {isParked || line._untimed ? '—' : fmtSeconds(durationMs)}
             </div>
           </div>
         </div>
@@ -439,60 +504,7 @@ export function InspectorPanel() {
             </Button>
           </div>
         )}
-
-        {/* 1-Click Issue Quick Fixes */}
-        {selectionIssues.length > 0 && (
-          <>
-            <Separator />
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-status-warn uppercase">
-                <AlertTriangle className="size-3" />
-                <span>Timing problems ({selectionIssues.length})</span>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                {selectionIssues.map((issue) => (
-                  <div
-                    key={issue.id}
-                    className="flex flex-col gap-1.5 rounded-md border border-border bg-surface-recessed p-2"
-                  >
-                    <span
-                      className={cn(
-                        'text-[11px]',
-                        issue.severity === 'error' ? 'text-status-err' : 'text-foreground/90',
-                      )}
-                    >
-                      {issue.message}
-                    </span>
-                    {issue.quickFixes.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {issue.quickFixes.map((fix) => (
-                          <Button
-                            key={`${issue.id}-${fix.kind}`}
-                            size="xs"
-                            variant="secondary"
-                            onClick={() =>
-                              mutateDoc((d) => applyQuickFix(d, fix), {
-                                label: fix.label,
-                                // The line moved up, so keep it selected there.
-                                ...(fix.kind === 'swap_lines'
-                                  ? { selection: { selectedLineIdx: fix.otherLineIdx ?? null } }
-                                  : {}),
-                              })
-                            }
-                          >
-                            <Sparkles className="size-2.5 text-playhead" />
-                            {fix.label}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </>
-        )}
-      </div>
+      </fieldset>
     </ScrollArea>
   )
 }

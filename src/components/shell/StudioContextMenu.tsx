@@ -59,6 +59,17 @@ type MenuRow =
   | { kind: 'separator' }
   | ({ kind: 'item' } & MenuActionItem)
 
+/** Listening never changes the lyrics, so it stays possible while AI times them. */
+const WORKS_WHILE_LOCKED = new Set([
+  'line-audition',
+  'word-audition',
+  'tl-seek',
+  'tl-snap',
+  'mon-play',
+  'mon-karaoke',
+  'mon-stem',
+])
+
 export function StudioContextMenu() {
   const menu = useUiStore((s) => s.contextMenu)
   const closeContextMenu = useUiStore((s) => s.closeContextMenu)
@@ -146,7 +157,7 @@ export function StudioContextMenu() {
         kind: 'header',
         title: many
           ? `Lines ${chosen[0] + 1}–${chosen[1] + 1} selected`
-          : `Line ${menu.lineIdx + 1} · ${fmtTimeMs(menu.timeMs)}`,
+          : `Line ${menu.lineIdx + 1} · ${line?._untimed ? 'not timed' : fmtTimeMs(menu.timeMs)}`,
       },
       {
         kind: 'item',
@@ -459,6 +470,12 @@ export function StudioContextMenu() {
         },
       },
     )
+  }
+
+  if (editor.locked) {
+    for (const row of rows) {
+      if (row.kind === 'item' && !WORKS_WHILE_LOCKED.has(row.id)) row.disabled = true
+    }
   }
 
   return (

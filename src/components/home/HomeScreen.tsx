@@ -34,6 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { getAiStatus } from '@/lib/aiStatus'
 import { fmtDurationShort, fmtRelativeDate, LANGUAGES } from '@/lib/format'
 import { logAction } from '@/lib/logger'
 import { VideoQualitySelect } from '@/components/workspace/VideoQualitySelect'
@@ -277,7 +278,7 @@ export function ProjectCard({
   const [imgFailed, setImgFailed] = useState(false)
   /** AI or a download still works on this project. Deleting it stops that. */
   const busy = useJobsStore((s) =>
-    Object.values(s.jobs).some((j) => j.project_id === project.id && j.status === 'running'),
+    Object.values(s.jobs).find((j) => j.project_id === project.id && j.status === 'running'),
   )
   const coverSrc =
     project.cover_art_url ||
@@ -334,7 +335,13 @@ export function ProjectCard({
             {isVideo ? <Film className="text-wave-audio" /> : <Music className="text-wave-vocals" />}
             {isVideo ? 'Video' : 'Audio'}
           </Badge>
-          {project.synced && (
+          {busy && (
+            <Badge variant="default" className="bg-background/85 backdrop-blur-xs">
+              <Loader2 className="animate-spin" />
+              {busy.kind === 'download' ? 'Downloading' : 'AI working'}
+            </Badge>
+          )}
+          {project.synced && !busy && (
             <Badge variant="success" className="bg-background/85 backdrop-blur-xs">
               <CheckCircle2 />
               Timed
@@ -438,6 +445,7 @@ export function NewProjectModal({
   const [album, setAlbum] = useState('')
   const [language, setLanguage] = useState('en')
   const [submitting, setSubmitting] = useState(false)
+  const needsSetup = useJobsStore((s) => getAiStatus(s.engineStatus, s.jobs) === 'setup')
 
   const reset = () => {
     setSourceKind('file')
@@ -615,7 +623,9 @@ export function NewProjectModal({
                   className="font-timecode text-[11px]"
                 />
                 <span className="text-[10px] text-muted-foreground">
-                  Paste a YouTube link. The download runs while you work.
+                  {needsSetup
+                    ? 'Links need the one-time AI setup. You can start it after this step.'
+                    : 'Paste a YouTube link. The download runs while you work.'}
                 </span>
                 <VideoQualitySelect />
               </div>

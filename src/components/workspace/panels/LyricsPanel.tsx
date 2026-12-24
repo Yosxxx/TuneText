@@ -16,6 +16,8 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { addLine, getWordEffectiveEnd } from '@/lib/editOps'
 import { fmtTimeMs } from '@/lib/format'
 import type { TimingIssue } from '@/lib/issues'
+import { showEditPanel } from '@/lib/editPanel'
+import { isTimed } from '@/lib/steps'
 import { retimeLineFromText } from '@/lib/textDiff'
 import { cn } from '@/lib/utils'
 import { useEditorStore } from '@/store/editorStore'
@@ -90,6 +92,8 @@ export function LyricsPanel() {
   const openResyncDialog = useUiStore((s) => s.openResyncDialog)
 
   const lines = doc?.lines ?? []
+  const locked = useEditorStore((s) => s.locked)
+  const timed = isTimed(doc, activeProject?.synced ?? false)
 
   const [playing, setPlaying] = useState<PlayingHighlight>(() =>
     computePlayingHighlight(lines, usePlaybackStore.getState().getClockMs()),
@@ -155,6 +159,7 @@ export function LyricsPanel() {
 
   const handleAddLine = () => {
     const editor = useEditorStore.getState()
+    if (editor.locked) return
     if (!editor.doc && activeProject) editor.loadDoc(createEmptyDocForProject(activeProject), true)
     const clockMs = usePlaybackStore.getState().getClockMs()
     const lastEnd = lines.length > 0 ? lines[lines.length - 1].end_ms : clockMs
@@ -163,7 +168,7 @@ export function LyricsPanel() {
 
     mutateDoc(
       (currentDoc) => {
-        const res = addLine(currentDoc, targetStart, 'New lyric line')
+        const res = addLine(currentDoc, targetStart, 'New lyric line', true)
         insertedIdx = res.lineIdx
         return res.doc
       },
@@ -182,6 +187,7 @@ export function LyricsPanel() {
   }
 
   const startEditingLine = (li: number, text: string) => {
+    if (locked) return
     setEditingLineIdx(li)
     setDraftText(text)
   }
@@ -213,7 +219,7 @@ export function LyricsPanel() {
       {/* Compact Header Toolbar */}
       <div className="flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border bg-surface-recessed px-2">
         <div className="flex items-center gap-1">
-          <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!activeProject}>
+          <Button size="xs" variant="secondary" onClick={handleAddLine} disabled={!activeProject || locked}>
             <Plus />
             New line
           </Button>
@@ -221,7 +227,7 @@ export function LyricsPanel() {
             size="xs"
             variant="ghost"
             onClick={() => setAddLyricsOpen(true)}
-            disabled={!activeProject}
+            disabled={!activeProject || locked}
             title="Paste lyrics, open a file, or search online"
           >
             <FileUp />
@@ -238,7 +244,7 @@ export function LyricsPanel() {
                   openResyncDialog([selectedLineIdx, selectedLineIdx])
                 }
               }}
-              disabled={!activeProject}
+              disabled={!activeProject || locked}
               title="Time the selected line(s) again with AI"
             >
               <RefreshCw />
@@ -273,11 +279,13 @@ export function LyricsPanel() {
             onClick={() => {
               if (issues.length > 0) jumpToIssue(1)
             }}
-            className="cursor-pointer"
+            className={cn('cursor-pointer', lines.length === 0 && 'hidden')}
             title={
               issues.length > 0
                 ? 'Go to the next timing problem (N)'
-                : 'No timing problems'
+                : timed
+                  ? 'No timing problems'
+                  : 'Some words have no times yet'
             }
           >
             <Badge
@@ -285,7 +293,7 @@ export function LyricsPanel() {
               className="font-timecode"
             >
               {issues.length > 0 && <AlertTriangle />}
-              {issues.length > 0 ? issues.length : 'No problems'}
+              {issues.length > 0 ? issues.length : timed ? 'No problems' : 'Not timed yet'}
             </Badge>
           </button>
         </div>
@@ -301,6 +309,7 @@ export function LyricsPanel() {
             <Button
               size="xs"
               variant="default"
+              disabled={locked}
               onClick={() => openResyncDialog([rangeBounds.lo, rangeBounds.hi])}
             >
               <RefreshCw />
@@ -356,7 +365,9 @@ export function LyricsPanel() {
                       selectLineRange(li)
                     } else {
                       selectLine(li, null)
-                      seekTo(line.start_ms)
+                      // A guessed place in the song would only confuse.
+                      if (!line._untimed) seekTo(line.start_ms)
+                      showEditPanel('line')
                     }
                   }}
                   onDoubleClick={(e) => {
@@ -419,8 +430,13 @@ export function LyricsPanel() {
                         </span>
                       )}
                     </div>
-                    <span className="font-timecode text-[10px] text-timecode/85">
-                      {fmtTimeMs(line.start_ms)}
+                    <span
+                      className={cn(
+                        'font-timecode text-[10px]',
+                        line._untimed ? 'text-muted-foreground/70' : 'text-timecode/85',
+                      )}
+                    >
+                      {line._untimed ? 'Not timed' : fmtTimeMs(line.start_ms)}
                     </span>
                   </div>
 
@@ -456,6 +472,7 @@ export function LyricsPanel() {
                           return (
                             <span
                               key={`${wi}-${word.start_ms}`}
+                              title={word._parked ? 'This word has no time yet' : undefined}
                               onClick={(e) => {
                                 e.stopPropagation()
                                 if (e.shiftKey) {
@@ -463,7 +480,8 @@ export function LyricsPanel() {
                                   return
                                 }
                                 selectWord(li, wi)
-                                seekTo(word.start_ms)
+                                if (!word._parked) seekTo(word.start_ms)
+                                showEditPanel('word')
                               }}
                               onContextMenu={(e) => {
                                 // With several lines selected the menu is about those lines.
@@ -484,7 +502,7 @@ export function LyricsPanel() {
                               className={cn(
                                 'rounded px-0.5 whitespace-pre transition-colors',
                                 word._parked
-                                  ? 'bg-track-parked/20 text-track-parked line-through'
+                                  ? 'bg-track-parked/15 text-track-parked'
                                   : wSelected
                                     ? 'bg-track-word/25 text-white ring-1 ring-track-word/70'
                                     : wActive
@@ -503,7 +521,7 @@ export function LyricsPanel() {
                   </div>
 
                   {/* Hover Inline Edit Trigger */}
-                  {!isEditing && (
+                  {!isEditing && !locked && (
                     <button
                       type="button"
                       onClick={(e) => {

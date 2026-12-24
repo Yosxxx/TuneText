@@ -71,6 +71,8 @@ export type AddLyricsTab = 'search' | 'paste' | 'file'
 export interface PanelFocusRequest {
   id: StudioPanelId
   nonce: number
+  /** Leave the panels alone when this one is closed or another one fills the window. */
+  onlyIfOpen?: boolean
 }
 
 let nextPanelFocusNonce = 1
@@ -116,6 +118,8 @@ export interface UiStoreState {
   requestFitTimeline: () => void
   resetLayout: () => void
   focusPanel: (id: StudioPanelId) => void
+  /** Bring a panel to the front, but never open it again when the user closed it. */
+  revealPanel: (id: StudioPanelId) => void
   setSyncQuality: (quality: SyncQuality) => void
   setVideoQuality: (quality: VideoQuality) => void
   toggleKaraokePreview: () => void
@@ -232,6 +236,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
     logAction('ui.action', 'focusPanel', { id })
     set({ panelFocusRequest: { id, nonce } })
   },
+
+  revealPanel: (id) =>
+    set({ panelFocusRequest: { id, nonce: nextPanelFocusNonce++, onlyIfOpen: true } }),
 
   setVideoQuality: (videoQuality) => {
     logAction('ui.action', 'setVideoQuality', { quality: videoQuality })

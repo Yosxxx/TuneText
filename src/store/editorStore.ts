@@ -5,6 +5,7 @@ import { computeSubLanes } from '@/lib/editOps'
 import { scanIssues, type TimingIssue } from '@/lib/issues'
 import { logAction } from '@/lib/logger'
 import { usePlaybackStore } from '@/store/playbackStore'
+import { useUiStore } from '@/store/uiStore'
 
 export const MAX_UNDO = 300
 const COALESCE_WINDOW_MS = 600
@@ -560,6 +561,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
     })
 
     usePlaybackStore.getState().seekTo(Math.max(0, issue.seekMs - 300))
+    // The Edit panel says what is wrong and offers the fix.
+    if (!useUiStore.getState().handTimingId) useUiStore.getState().revealPanel('inspector')
     return issue
   },
 

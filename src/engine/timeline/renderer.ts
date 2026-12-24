@@ -126,6 +126,31 @@ const BG_PARKED = '#161616'
 const LANE_DIVIDER = '#303030'
 const RULER_LABEL_COLOR = 'rgba(230, 230, 230, 0.72)'
 
+const LINE_COLORS = {
+  main: {
+    fill: 'rgba(37, 99, 235, 0.28)',
+    fillSelected: 'rgba(37, 99, 235, 0.46)',
+    stroke: 'rgba(37, 99, 235, 0.84)',
+    strokeSelected: '#93C5FD',
+    text: 'rgba(235, 238, 248, 0.92)',
+  },
+  bg: {
+    fill: 'rgba(99, 102, 241, 0.24)',
+    fillSelected: 'rgba(99, 102, 241, 0.42)',
+    stroke: 'rgba(99, 102, 241, 0.80)',
+    strokeSelected: '#A5B4FC',
+    text: 'rgba(235, 238, 248, 0.92)',
+  },
+  /** Nobody has timed this line yet: its place in the song is only a guess. */
+  guess: {
+    fill: 'rgba(150, 150, 150, 0.12)',
+    fillSelected: 'rgba(150, 150, 150, 0.30)',
+    stroke: 'rgba(150, 150, 150, 0.45)',
+    strokeSelected: 'rgba(210, 210, 210, 0.90)',
+    text: 'rgba(200, 200, 200, 0.65)',
+  },
+}
+
 function chooseTickStepMs(pps: number): { major: number; minor: number } {
   const candidates = [
     { major: 50, minor: 10 },
@@ -385,22 +410,12 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
     const issueSev = lineIssueMap.get(i)
 
     ctx.save()
-    ctx.fillStyle = isBg
-      ? isSelected
-        ? 'rgba(99, 102, 241, 0.42)'
-        : 'rgba(99, 102, 241, 0.24)'
-      : isSelected
-        ? 'rgba(37, 99, 235, 0.46)'
-        : 'rgba(37, 99, 235, 0.28)'
-    ctx.strokeStyle = isBg
-      ? isSelected
-        ? '#A5B4FC'
-        : 'rgba(99, 102, 241, 0.80)'
-      : isSelected
-        ? '#93C5FD'
-        : 'rgba(37, 99, 235, 0.84)'
+    const isGuess = line._untimed === true
+    const colors = LINE_COLORS[isGuess ? 'guess' : isBg ? 'bg' : 'main']
+    ctx.fillStyle = isSelected ? colors.fillSelected : colors.fill
+    ctx.strokeStyle = isSelected ? colors.strokeSelected : colors.stroke
     ctx.lineWidth = isSelected ? 1.5 : 1
-    if (isBg) ctx.setLineDash([4, 2])
+    if (isBg || isGuess) ctx.setLineDash([4, 2])
 
     ctx.beginPath()
     ctx.roundRect(x1, clipY, clipW, laneSlotH, 3)
@@ -428,7 +443,7 @@ export function renderTimeline(ctx: CanvasRenderingContext2D, state: TimelineRen
       ctx.rect(x1 + 4, clipY, clipW - (issueSev ? 14 : 8), laneSlotH)
       ctx.clip()
       ctx.font = '500 11px "Inter", "Segoe UI", sans-serif'
-      ctx.fillStyle = isSelected ? '#FFFFFF' : 'rgba(235, 238, 248, 0.92)'
+      ctx.fillStyle = isSelected ? '#FFFFFF' : colors.text
       ctx.textBaseline = 'middle'
       ctx.fillText(line.text, x1 + 6, clipY + laneSlotH / 2)
     }

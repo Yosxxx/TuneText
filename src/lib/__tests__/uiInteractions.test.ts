@@ -609,7 +609,11 @@ describe('UI component interaction and regression checks (real React SSR via esb
     }
     assert.doesNotMatch(lyrics, /Let AI do it|>Title<|disabled=""/)
 
-    ui.useEditorStore.getState().loadDoc(bundle.doc, true)
+    const plain = {
+      ...bundle.doc!,
+      lines: bundle.doc!.lines.map(({ words: _words, ...line }) => ({ ...line, _untimed: true })),
+    }
+    ui.useEditorStore.getState().loadDoc(plain, true)
     const timing = render()
     for (const text of ['Lyrics added, 2 lines', 'Who times the lyrics\\?', 'Let AI do it', 'Do it myself']) {
       assert.match(timing, new RegExp(`>${text}<`))
@@ -620,7 +624,16 @@ describe('UI component interaction and regression checks (real React SSR via esb
 
     ui.useUiStore.setState({ handTimingId: project.id })
     assert.match(render(), /Press T each time a word starts/)
+    assert.match(readableText(render()), /Next: word 1 of 4/)
     ui.useUiStore.setState({ handTimingId: null })
+
+    // Half done by hand: going on comes first.
+    const [first, second] = bundle.doc!.lines
+    ui.useEditorStore.getState().loadDoc({ ...plain, lines: [first, { ...second, words: undefined }] }, true)
+    const half = readableText(render())
+    assert.match(half, /2 of 4 words have times/)
+    assert.ok(half.indexOf('Go on myself') < half.indexOf('Let AI do it'))
+    ui.useEditorStore.getState().loadDoc(bundle.doc, true)
 
     ui.useProjectStore.setState({ activeProject: bundle.project })
     const finished = render()
@@ -700,7 +713,7 @@ describe('UI component interaction and regression checks (real React SSR via esb
       React.createElement(EngineSetupDialog, { open: true, onOpenChange: () => {} }),
     )
     assert.match(html, /Set up AI/)
-    assert.match(html, /several gigabytes/)
+    assert.match(html, /about 3 GB and needs 5 GB of disk space/)
     assert.doesNotMatch(html, /Python|CUDA|VRAM|torch|whisper|demucs|LyricSyncer|LRCLIB/i)
   })
 

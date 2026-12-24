@@ -9,6 +9,7 @@ import {
 } from '@/engine/timeline/renderer'
 import { getWordEffectiveEnd, unparkWordAt } from '@/lib/editOps'
 import { commitTyping } from '@/lib/commitTyping'
+import { showEditPanel } from '@/lib/editPanel'
 import { getActionLines } from '@/lib/lineActions'
 import { isTauriRuntime, peaksUrl } from '@/lib/tauri'
 import {
@@ -514,7 +515,10 @@ export function TimelineCanvas({ heights, fitNonce }: TimelineCanvasProps) {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
+    const kind = dragRef.current.getActiveKind()
     if (dragRef.current.pointerUp()) {
+      if (kind?.startsWith('word_') || kind === 'parked_chip') showEditPanel('word')
+      else if (kind?.startsWith('line_')) showEditPanel('line')
       setCursorStyle('default')
       scheduleDraw()
     }

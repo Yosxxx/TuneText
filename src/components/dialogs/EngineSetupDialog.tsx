@@ -91,8 +91,8 @@ export function EngineSetupDialog({ open: openProp, onOpenChange }: EngineSetupD
           </div>
         ) : status === 'setup' ? (
           <p className="rounded-md border border-border bg-surface-recessed p-3 text-[11px] leading-relaxed text-muted-foreground">
-            This downloads several gigabytes, so use a good connection. The first use of each
-            quality downloads a little more.
+            This downloads about 3 GB and needs 5 GB of disk space. It often takes 10 to 30 minutes.
+            The first use of each quality downloads up to 3 GB more.
           </p>
         ) : (
           <p className="flex items-center gap-2 rounded-md border border-border bg-surface-recessed p-3 text-[11px] text-muted-foreground">
