@@ -15,29 +15,7 @@ pub fn import_lyrics_text(
     let proj = store.read_project(&project_id)?;
     let duration_ms = proj.media.as_ref().map(|m| m.duration_ms).unwrap_or(0);
 
-    let mut doc = match kind.as_str() {
-        "yaml" => lyricsfile::parse_yaml(&text)?,
-        "lrc" => lyricsfile::doc_from_lrc(&text, &proj.meta, duration_ms)?,
-        "txt" => lyricsfile::doc_from_plain(&text, &proj.meta, duration_ms),
-        other => return Err(format!("Unsupported lyrics import kind: {other}")),
-    };
-
-    if doc.metadata.duration_ms == 0 && duration_ms > 0 {
-        doc.metadata.duration_ms = duration_ms;
-    }
-    if doc.metadata.title.trim().is_empty() && !proj.meta.title.trim().is_empty() {
-        doc.metadata.title = proj.meta.title.clone();
-    }
-    if doc.metadata.artist.trim().is_empty() && !proj.meta.artist.trim().is_empty() {
-        doc.metadata.artist = proj.meta.artist.clone();
-    }
-    if doc.metadata.album.trim().is_empty() && !proj.meta.album.trim().is_empty() {
-        doc.metadata.album = proj.meta.album.clone();
-    }
-    if doc.metadata.language.trim().is_empty() && !proj.meta.language.trim().is_empty() {
-        doc.metadata.language = proj.meta.language.clone();
-    }
-
+    let doc = lyricsfile::import_lyrics(&kind, &text, &proj.meta, duration_ms)?;
     let synced = Some(doc.is_timed());
 
     store.save_project(SaveProjectParams {

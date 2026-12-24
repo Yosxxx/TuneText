@@ -1,3 +1,4 @@
+import { describeAddedLyrics, removeHeadings } from '@/lib/addedLyrics'
 import { separateAddedLyrics } from '@/lib/backgroundVocals'
 import { create } from 'zustand'
 import { toast } from 'sonner'
@@ -693,7 +694,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
       }
     },
 
-    importLyricsText: async (kind, text) => {
+    importLyricsText: async (kind, rawText) => {
       const { activeProject } = get()
       if (!activeProject) return false
       if (useEditorStore.getState().locked) {
@@ -701,6 +702,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return false
       }
 
+      const { text, headings } =
+        kind === 'txt' ? removeHeadings(rawText) : { text: rawText, headings: [] }
       logAction('project', 'importLyricsText', {
         projectId: activeProject.id,
         kind,
@@ -736,7 +739,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           lines: lines.length,
           preview: true,
         })
-        toast.success('Lyrics added')
+        toast.success(describeAddedLyrics(null, headings))
         return true
       }
 
@@ -760,7 +763,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
           kind,
           lines: bundle.doc?.lines.length ?? 0,
         })
-        toast.success('Lyrics added')
+        toast.success(describeAddedLyrics(doc, headings))
         return true
       } catch (err) {
         logError('project', 'importLyricsText:error', err, { projectId: activeProject.id, kind })

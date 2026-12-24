@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, FileText, FileUp, Loader2, Search } from 'lucide-react'
+import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -15,6 +16,7 @@ import { fmtDurationShort } from '@/lib/format'
 import { logAction, logError } from '@/lib/logger'
 import { useLyricsDrafts } from '@/lib/lyricsDrafts'
 import { detectLyricsKind } from '@/lib/lyricsKind'
+import { decodeTextFile } from '@/lib/textFile'
 import { songTitleForSearch } from '@/lib/steps'
 import { isTauriRuntime, tauriApi } from '@/lib/tauri'
 import { useEditorStore } from '@/store/editorStore'
@@ -147,13 +149,18 @@ function FileTab({ adding, onAdd }: TabProps) {
     if (!file) return
     setError(null)
     try {
-      const text = await file.text()
+      const language = useProjectStore.getState().activeProject?.meta.language ?? ''
+      const { text, guessed } = decodeTextFile(new Uint8Array(await file.arrayBuffer()), language)
       if (!text.trim()) {
         setError('That file is empty.')
         return
       }
       logAction('addLyrics', 'openFile', { chars: text.length })
-      await onAdd(text, file.name)
+      if ((await onAdd(text, file.name)) && guessed) {
+        toast.warning('This is an old kind of text file. Please check the accented letters.', {
+          duration: 10_000,
+        })
+      }
     } catch (err) {
       logError('addLyrics', 'readFile:error', err)
       setError('Could not read that file.')
