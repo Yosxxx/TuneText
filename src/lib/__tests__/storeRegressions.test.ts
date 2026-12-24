@@ -663,6 +663,56 @@ describe('Store regression checks (jobsStore & projectStore)', () => {
       assert.equal(editor().dirty, false)
     })
 
+    describe('long songs', () => {
+      it('the project that was clicked last wins, however slow the first one is', async () => {
+        const open = (stores.useProjectStore.getState() as unknown as { openProject: (id: string) => Promise<void> }).openProject
+        const state = () => stores.useProjectStore.getState() as unknown as { activeProject: Project | null; openingId: string | null }
+        responses.get_project = async (args) => {
+          const id = args.projectId as string
+          await new Promise((resolve) => setTimeout(resolve, id === 'long' ? 40 : 5))
+          return { project: { ...project, id }, doc: makeDoc(id), has_vocals: false, media_server_port: 41234 }
+        }
+        const long = open('long')
+        assert.equal(state().openingId, 'long')
+        const small = open('small')
+        await small
+        assert.equal(state().activeProject?.id, 'small')
+        assert.equal(state().openingId, null)
+        editor().mutateDoc((d) => ({ ...d, lines: [{ ...d.lines[0], text: 'edited at once' }] }))
+        await long
+        assert.equal(state().activeProject?.id, 'small')
+        assert.equal(editor().doc?.lines[0].text, 'edited at once')
+        assert.equal(editor().dirty, true)
+      })
+
+      it('unpacks a long song only for the vocals', async () => {
+        stores.soundEngine.loadStems = origLoadStems
+        const engine = stores.soundEngine as unknown as {
+          loadStems: (mix: string, vocals: string, durationMs: number) => Promise<void>
+          setStemMode: (mode: string) => void
+        }
+        const fetched: string[] = []
+        const prevFetch = g.fetch
+        g.fetch = async (url: string) => {
+          fetched.push(url)
+          return new Response(new ArrayBuffer(0))
+        }
+        try {
+          await engine.loadStems('mix', 'vocals', 200_000)
+          assert.deepEqual(fetched.splice(0), ['mix', 'vocals'])
+          await engine.loadStems('mix', 'vocals', 3_600_000)
+          assert.deepEqual(fetched, [])
+          engine.setStemMode('vocals')
+          assert.deepEqual(fetched.splice(0), ['mix', 'vocals'])
+          engine.setStemMode('blend')
+          engine.setStemMode('mix')
+          assert.deepEqual(fetched, [])
+        } finally {
+          g.fetch = prevFetch
+        }
+      })
+    })
+
     describe('guided steps', () => {
       const plain = (text: string, startMs: number) => ({ text, start_ms: startMs, end_ms: startMs + 900, _untimed: true })
 

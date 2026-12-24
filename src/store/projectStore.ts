@@ -29,6 +29,8 @@ export type SaveLabel = 'Saved' | 'Unsaved' | 'Saving…' | 'Not saved'
 export interface ProjectStoreState {
   projects: ProjectSummary[]
   projectsLoading: boolean
+  /** The project that is being opened, while nothing of it is on screen yet. */
+  openingId: string | null
   activeProject: Project | null
   activeBundle: ProjectBundle | null
   hasVocals: boolean
@@ -223,9 +225,9 @@ function loadBundleAudio(bundle: ProjectBundle, port: number): void {
     void soundEngine.loadStems(
       mediaUrl(port, project.id, 'media'),
       hasVocals ? mediaUrl(port, project.id, 'vocals') : null,
+      project.media.duration_ms,
     )
   } else {
-      project.media.duration_ms,
     void soundEngine.loadStems(null, null)
   }
 }
@@ -270,6 +272,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
     loadBundleAudio(bundle, port)
 
     set({
+      openingId: null,
       activeProject: bundle.project,
       activeBundle: bundle,
       hasVocals: bundle.has_vocals,
@@ -396,6 +399,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
   return {
     projects: [],
     projectsLoading: false,
+    openingId: null,
     activeProject: null,
     activeBundle: null,
     hasVocals: false,
@@ -479,13 +483,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => {
         return
       }
 
+      set({ openingId: projectId })
       try {
         const bundle = await tauriApi.getProject(projectId)
+        // Another project was clicked or created since: that one is on screen now.
+        if (get().openingId !== projectId) return
         applyBundleToStores(bundle, true)
         reportRepairs(bundle)
         logAction('project', 'openProject:ok', { projectId: bundle.project.id, name: bundle.project.name })
       } catch (err) {
         logError('project', 'openProject:error', err, { projectId })
+        if (get().openingId !== projectId) return
+        set({ openingId: null })
         toast.error(`Could not open project: ${explainError(err, 'file')}`)
       }
     },

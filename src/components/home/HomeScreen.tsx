@@ -263,6 +263,7 @@ export function ProjectCard({
 }) {
   const [imgFailed, setImgFailed] = useState(false)
   const [renaming, setRenaming] = useState(false)
+  const opening = useProjectStore((s) => s.openingId === project.id)
   const renameProject = useProjectStore((s) => s.renameProject)
   /** AI or a download still works on this project. Deleting it stops that. */
   const busy = useJobsStore((s) =>
@@ -324,13 +325,19 @@ export function ProjectCard({
             {isVideo ? <Film className="text-wave-audio" /> : <Music className="text-wave-vocals" />}
             {isVideo ? 'Video' : 'Song'}
           </Badge>
-          {busy && (
+          {opening && (
+            <Badge variant="default" className="bg-background/85 backdrop-blur-xs">
+              <Loader2 className="animate-spin" />
+              Opening…
+            </Badge>
+          )}
+          {busy && !opening && (
             <Badge variant="default" className="bg-background/85 backdrop-blur-xs">
               <Loader2 className="animate-spin" />
               {busy.kind === 'download' ? 'Downloading' : 'AI working'}
             </Badge>
           )}
-          {project.synced && !busy && (
+          {project.synced && !busy && !opening && (
             <Badge variant="success" className="bg-background/85 backdrop-blur-xs">
               <CheckCircle2 />
               Timed
