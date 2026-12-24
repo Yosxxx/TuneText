@@ -321,7 +321,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
 
   previewTransaction: (updater) => {
     const state = get()
-    if (!state.doc || state.locked) return
+    // Without an open edit there is nothing to undo this with, so a cancelled drag stops here.
+    if (!state.doc || state.locked || !state.activeTransaction) return
     const nextDoc = updater(state.doc)
     if (nextDoc === state.doc) return
     const meta = deriveDocMeta(nextDoc)
@@ -383,8 +384,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => ({
   undo: () => {
     if (blockedByLock(get())) return false
     const state = get()
+    // During a drag, undo takes back the drag and nothing else.
     if (state.activeTransaction) {
       get().cancelTransaction()
+      return true
     }
     const fresh = get()
     if (fresh.undoStack.length === 0 || !fresh.doc) return false

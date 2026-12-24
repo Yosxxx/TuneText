@@ -376,6 +376,13 @@ export class TimelineDragController {
     const drag = this.active
     if (!drag) return false
 
+    // Esc or Undo already took this drag back, so moving on must not start it again.
+    const isEdit = drag.kind !== 'pan' && drag.kind !== 'scrub'
+    if (isEdit && !useEditorStore.getState().activeTransaction) {
+      this.cancel()
+      return true
+    }
+
     const dx = params.clientX - drag.startClientX
 
     if (drag.kind === 'pan') {
